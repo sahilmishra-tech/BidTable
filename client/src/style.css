@@ -306,8 +306,7 @@ input:focus,select:focus { border-color: var(--mint)!important; box-shadow: 0 0 
 .auction-feedback-slot.feedback-mine { border-color: #a7884d; background: rgba(42,35,22,.88); }
 .auction-feedback-slot.feedback-mine strong { color: #ffe08a; }
 .auction-feedback-slot.feedback-bid { border-color: #477257; }
-.auction-feedback-slot.feedback-empty { border-color: #303b40; background: rgba(16,22,27,.5); }
-.auction-feedback-slot .feedback-placeholder { color: #71807e; font-size: 10px; }
+.auction-feedback-slot.feedback-empty { visibility: hidden; }
 
 .auth-page { min-height: 100vh; display: grid; grid-template-columns: 1.08fr .92fr; background: #11161e; }
 .auth-art { min-height: 100vh; padding: 40px 8vw; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; position: relative; background: radial-gradient(ellipse at 68% 63%, #2b5242 0, transparent 39%), linear-gradient(143deg,#1d2c30,#172329 60%,#1d352e); }
