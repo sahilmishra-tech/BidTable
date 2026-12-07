@@ -1,0 +1,166 @@
+import { describe, expect, it } from "vitest";
+import {
+  activePlayerCount, buildMarkdownExport, buildTournamentPrompt, claimPlayerSeat, DEFAULT_BID_TIERS, DomainError, finalizeTeams,
+  manualEndAuction, removePlayerSeat, validateBid, validatePlayingXi, validateTrade
+} from "./domain.js";
+import type { Player, RoomState, Team } from "./domain.js";
+
+const player = (id: string, status: Player["status"] = "Indian"): Player => ({
+  id, name: `Player ${id}`, role: "Batter", status, basePrice: 50, state: "sold", soldPrice: 50
+});
+const makeTeam = (id: string, squad: Player[]): Team => ({
+  id, managerId: id, managerName: `Manager ${id}`, name: `Team ${id}`, purse: 5000,
+  squad, playingXi: [], xiLocked: false, locked: false
+});
+const makeRoom = (teams: Team[] = []): RoomState => ({
+  id: "room-id", code: "ABC123", hostId: "host", phase: "auction",
+  settings: {
+    minSquadSize: 11, maxSquadSize: 15, purse: 12000, timerSeconds: 5,
+    bidTiers: DEFAULT_BID_TIERS, allowDuplicateTeams: false, roleRequirements: {}
+  },
+  participants: teams.map((team) => ({ userId: team.managerId, username: team.managerName, guest: false, team })),
+  players: [{ ...player("auction"), state: "current" }], currentPlayerId: "auction",
+  currentBid: 50, currentBidder: undefined, endsAt: Date.now() + 5000,
+  trades: [], exportOptions: { impactPlayer: false, format: "round-robin" }, updatedAt: Date.now()
+});
+
+describe("auction validation", () => {
+  it("uses tiered IPL-style increments and requires the opening base bid", () => {
+    const team = makeTeam("a", []);
+    const room = makeRoom([team]);
+    expect(() => validateBid(room, team, 50)).not.toThrow();
+    expect(() => validateBid({ ...room, currentBidder: "a" }, team, 55)).not.toThrow();
+    expect(() => validateBid({ ...room, currentBid: 100, currentBidder: "a" }, team, 105)).toThrow("next valid bid is 110");
+    expect(() => validateBid({ ...room, currentBid: 500, currentBidder: "a" }, team, 525)).not.toThrow();
+  });
+
+  it("rejects bids exceeding purse, maximum squad size, and overseas limit", () => {
+    const expensive = makeRoom([makeTeam("a", [])]);
+    expensive.currentBid = 6000;
+    expensive.currentBidder = "a";
+    expect(() => validateBid(expensive, expensive.participants[0].team!, 6025)).toThrow("remaining purse");
+
+    const full = makeRoom([makeTeam("b", Array.from({ length: 15 }, (_, i) => player(String(i))))]);
+    full.currentBid = 50;
+    expect(() => validateBid(full, full.participants[0].team!, 50)).toThrow("maximum size");
+
+    const overseas = makeRoom([makeTeam("c", Array.from({ length: 6 }, (_, i) => player(String(i), "Overseas")))]);
+    overseas.players[0].status = "Overseas";
+    expect(() => validateBid(overseas, overseas.participants[0].team!, 50)).toThrow("6 overseas");
+  });
+
+  it("ends manually and marks a current player sold only when there is a bidder", () => {
+    const team = makeTeam("a", []);
+    const room = makeRoom([team]);
+    room.currentBidder = team.id;
+    manualEndAuction(room);
+    expect(room.phase).toBe("squads");
+    expect(team.squad).toHaveLength(1);
+    expect(team.purse).toBe(4950);
+    expect(room.currentPlayerId).toBeUndefined();
+  });
+});
+
+describe("room player seats", () => {
+  it("preserves a removed player's team and transfers it to a promoted spectator", () => {
+    const team = makeTeam("a", [player("sold-player")]);
+    team.purse = 4321;
+    const room = makeRoom([team]);
+    room.phase = "auction";
+    room.participants.push({ userId: "replacement", username: "Replacement", guest: true, seatRole: "spectator", formerTeamId: "a" });
+
+    removePlayerSeat(room, "a");
+    expect(activePlayerCount(room)).toBe(0);
+    expect(room.participants[0].team?.squad).toHaveLength(1);
+
+    claimPlayerSeat(room, "replacement");
+    expect(activePlayerCount(room)).toBe(1);
+    expect(room.participants[0].team).toBeUndefined();
+    expect(room.participants[0].formerTeamId).toBe("a");
+    expect(room.participants[1].team?.id).toBe("a");
+    expect(room.participants[1].team?.managerName).toBe("Replacement");
+    expect(room.participants[1].team?.purse).toBe(4321);
+  });
+
+  it("caps active players at ten but permits spectators and returning managers", () => {
+    const teams = Array.from({ length: 10 }, (_, index) => makeTeam(`team${index}`, []));
+    const room = makeRoom(teams);
+    room.participants.push({ userId: "spectator", username: "Spectator", guest: true, seatRole: "spectator" });
+    expect(activePlayerCount(room)).toBe(10);
+    expect(() => claimPlayerSeat(room, "spectator")).toThrow("All 10 player seats");
+
+    removePlayerSeat(room, "team0");
+    claimPlayerSeat(room, "team0");
+    expect(activePlayerCount(room)).toBe(10);
+    expect(room.participants.find((person) => person.userId === "team0")?.team?.id).toBe("team0");
+  });
+});
+
+describe("squads, trades, and final validation", () => {
+  it("limits a playing XI to four overseas players", () => {
+    const team = makeTeam("a", Array.from({ length: 11 }, (_, i) => player(String(i), i < 5 ? "Overseas" : "Indian")));
+    expect(() => validatePlayingXi(team, team.squad.map((item) => item.id))).toThrow("at most 4 overseas");
+  });
+
+  it("rejects trades that exceed overseas or squad-size constraints", () => {
+    const from = makeTeam("from", [player("offered", "Overseas")]);
+    const to = makeTeam("to", [player("requested"), ...Array.from({ length: 6 }, (_, i) => player(`overseas${i}`, "Overseas"))]);
+    const room = makeRoom([from, to]);
+    room.settings.minSquadSize = 1;
+    const trade = { fromTeamId: "from", toTeamId: "to", offeredPlayerId: "offered", requestedPlayerId: "requested", acceptedBy: ["from"], status: "pending" as const };
+    expect(() => validateTrade(room, trade)).toThrow("overseas limit");
+    to.squad = [player("requested")];
+    room.settings.minSquadSize = 11;
+    expect(() => validateTrade(room, trade)).toThrow("squad size");
+  });
+
+  it("disqualifies underfilled and unlocked teams with clear reasons", () => {
+    const team = makeTeam("a", [player("1")]);
+    const room = makeRoom([team]);
+    const result = finalizeTeams(room);
+    expect(result[0].disqualifiedReason).toContain("minimum is 11");
+    expect(result[0].disqualifiedReason).toContain("not locked");
+  });
+
+  it("explains when a squad cannot form an XI within the overseas limit", () => {
+    const team = makeTeam("a", [
+      ...Array.from({ length: 7 }, (_, i) => player(`overseas${i}`, "Overseas")),
+      ...Array.from({ length: 4 }, (_, i) => player(`indian${i}`))
+    ]);
+    const room = makeRoom([team]);
+    expect(finalizeTeams(room)[0].disqualifiedReason).toContain("cannot form a valid 11-player playing XI");
+  });
+
+  it("generates an external-AI prompt with eligible team count and options", () => {
+    const eligible = makeTeam("a", []);
+    eligible.squad = Array.from({ length: 11 }, (_, i) => player(String(i)));
+    eligible.playingXi = eligible.squad.map((item) => item.id);
+    eligible.xiLocked = true;
+    const disqualified = makeTeam("b", []);
+    disqualified.disqualifiedReason = "No valid XI.";
+    const room = makeRoom([eligible, disqualified]);
+    room.exportOptions = { impactPlayer: true, format: "single-elimination" };
+    const prompt = buildTournamentPrompt(room);
+    expect(prompt).toContain("Eligible team count: 1");
+    expect(prompt).toContain("Impact Player: yes");
+    expect(prompt).toContain("single-elimination");
+    expect(prompt).toContain("external AI");
+    expect(prompt).toContain("strictly impartial");
+    expect(prompt).toContain("recent form");
+    expect(prompt).toContain("performance under pressure");
+    expect(prompt).toContain("high-stakes");
+    expect(prompt).toContain("Never invent statistics");
+    expect(prompt).toContain("Cite the source");
+    expect(prompt).toContain("Player 0");
+    expect(prompt).toContain("Playing XI: Player 0");
+    expect(prompt).not.toContain("## Team b");
+    expect(buildMarkdownExport(room)).toContain("## Prompt for an external AI");
+    expect(buildMarkdownExport(room)).toContain("Eligible team count: 1");
+    expect(buildMarkdownExport(room)).toContain("Bid increments:");
+  });
+
+  it("rejects a fifth overseas player in a playing XI with corrective guidance", () => {
+    const team = makeTeam("a", Array.from({ length: 11 }, (_, i) => player(String(i), i < 5 ? "Overseas" : "Indian")));
+    expect(() => validatePlayingXi(team, team.squad.map((item) => item.id))).toThrow(DomainError);
+  });
+});
