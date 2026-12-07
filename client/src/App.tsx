@@ -12,10 +12,15 @@ import type { FriendData, Identity, Player, Room, Team } from "./types";
 import samplePlayersCsv from "../../sample-players.csv?raw";
 
 type AuthResponse = { token: string; identity: Identity; recoveryCode?: string };
-type AuctionFeedback = { id: string; kind: "bid" | "sold" | "unsold"; playerName: string; teamName?: string; amount?: number; isMine: boolean };
+type AuctionFeedback = { id: string; kind: "pending" | "bid" | "sold" | "unsold"; playerName: string; teamName?: string; amount?: number; isMine: boolean };
+type BidUpdate = { playerId: string; amount: number; teamId: string; endsAt: number };
 const franchises = ["Chennai Super Kings", "Delhi Capitals", "Gujarat Titans", "Kolkata Knight Riders", "Lucknow Super Giants", "Mumbai Indians", "Punjab Kings", "Rajasthan Royals", "Royal Challengers Bengaluru", "Sunrisers Hyderabad"];
 const defaultBidTiers = [{ below: 100, increment: 5 }, { below: 200, increment: 10 }, { below: 500, increment: 20 }, { below: null, increment: 25 }];
 const money = (lakhs: number) => `₹${lakhs >= 100 ? `${(lakhs / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })} Cr` : `${lakhs} L`}`;
+const normalizeSettings = (roomSettings: Room["settings"]): Room["settings"] => ({
+  ...roomSettings,
+  timerSeconds: Math.max(10, roomSettings.timerSeconds)
+});
 
 function AuctionCountdown({ endsAt }: { endsAt?: number }) {
   const [secondsLeft, setSecondsLeft] = useState(() => endsAt ? Math.max(0, Math.ceil((endsAt - Date.now()) / 1000)) : 0);
@@ -58,12 +63,13 @@ function App() {
   const [inviteName, setInviteName] = useState("");
   const [teamName, setTeamName] = useState("");
   const [customTeam, setCustomTeam] = useState("");
-  const [settings, setSettings] = useState({ minSquadSize: 11, maxSquadSize: 15, purse: 12000, timerSeconds: 5, bidTiers: defaultBidTiers, allowDuplicateTeams: false, roleRequirements: {} as Record<string, number> });
+  const [settings, setSettings] = useState({ minSquadSize: 11, maxSquadSize: 15, purse: 12000, timerSeconds: 10, bidTiers: defaultBidTiers, allowDuplicateTeams: false, roleRequirements: {} as Record<string, number> });
   const [playerFile, setPlayerFile] = useState<File | null>(null);
   const [rowErrors, setRowErrors] = useState<string[]>([]);
   const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
   const [playerDraft, setPlayerDraft] = useState({ name: "", role: "", status: "Indian" as Player["status"], basePrice: 0 });
   const [bidPending, setBidPending] = useState(false);
+  const [pendingBidAmount, setPendingBidAmount] = useState<number | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem("auction-sound") !== "off");
   const [auctionResult, setAuctionResult] = useState<AuctionFeedback | null>(null);
   const [selectedXI, setSelectedXI] = useState<string[]>([]);
@@ -207,9 +213,22 @@ function App() {
       }
       previousRoomRef.current = next;
       setRoom(next);
-      setSettings(next.settings);
+      setSettings(normalizeSettings(next.settings));
       const own = next.participants.find((person) => person.userId === identity?.id)?.team;
       if (own) setSelectedXI(own.playingXi);
+    });
+    socket.on("auction:bid", (bid: BidUpdate) => {
+      const current = previousRoomRef.current;
+      if (!current || current.currentPlayerId !== bid.playerId) return;
+      const next = { ...current, currentBid: bid.amount, currentBidder: bid.teamId, endsAt: bid.endsAt };
+      previousRoomRef.current = next;
+      setRoom(next);
+      const ownTeam = next.participants.find((person) => person.userId === identity?.id)?.team;
+      if (ownTeam?.id === bid.teamId) {
+        const player = next.players.find((item) => item.id === bid.playerId);
+        if (player) setAuctionResult({ id: `${player.id}-${Date.now()}`, kind: "bid", isMine: false, playerName: player.name, teamName: ownTeam.name, amount: bid.amount });
+        if (soundEnabledRef.current) playAuctionSound("bid");
+      }
     });
     return () => { socket.disconnect(); };
   }, [room?.code, token, roomSocketUrl]);
@@ -242,11 +261,11 @@ function App() {
     const normalized = code.trim().toUpperCase();
     if (create) {
       const result = await run(() => request<{ room: Room }>("/rooms", { method: "POST", body: "{}" }));
-      if (result) { setRoom(result.room); setSettings(result.room.settings); setSelectedPoolId(result.room.playerPoolId ?? ""); setTournamentPrompt(""); setPage("room"); setRoomLocation(result.room.code); setError(""); }
+      if (result) { setRoom(result.room); setSettings(normalizeSettings(result.room.settings)); setSelectedPoolId(result.room.playerPoolId ?? ""); setTournamentPrompt(""); setPage("room"); setRoomLocation(result.room.code); setError(""); }
       return;
     }
     const result = await run(() => request<{ room: Room }>(`/rooms/${normalized}/join`, { method: "POST", body: "{}" }));
-    if (result) { setRoom(result.room); setSettings(result.room.settings); setSelectedPoolId(result.room.playerPoolId ?? ""); setTournamentPrompt(""); setPage("room"); setRoomLocation(result.room.code); setError(""); }
+    if (result) { setRoom(result.room); setSettings(normalizeSettings(result.room.settings)); setSelectedPoolId(result.room.playerPoolId ?? ""); setTournamentPrompt(""); setPage("room"); setRoomLocation(result.room.code); setError(""); }
   };
 
   useEffect(() => {
@@ -263,7 +282,10 @@ function App() {
   const saveSettings = async (event: FormEvent) => {
     event.preventDefault();
     const result = await run(() => request<{ room: Room }>(`/rooms/${room!.code}/settings`, { method: "PUT", body: JSON.stringify(settings) }), "Room settings saved.");
-    if (result) setRoom(result.room);
+    if (result) {
+      setRoom(result.room);
+      setSettings(normalizeSettings(result.room.settings));
+    }
   };
 
   const chooseTeam = async (name: string) => {
@@ -308,15 +330,23 @@ function App() {
 
   const placeBid = async () => {
     if (!room || !ownTeam || !currentPlayer) return;
+    const amount = nextBid(room);
     setBidPending(true);
-    const result = await run(() => request<{ room: Room }>(`/rooms/${room.code}/bid`, {
+    setPendingBidAmount(amount);
+    setAuctionResult({ id: `${currentPlayer.id}-${Date.now()}`, kind: "pending", isMine: false, playerName: currentPlayer.name, teamName: ownTeam.name, amount });
+    const result = await run(() => request<{ bid: BidUpdate }>(`/rooms/${room.code}/bid`, {
       method: "POST",
-      body: JSON.stringify({ amount: nextBid(room) })
+      body: JSON.stringify({ amount })
     }));
-    if (result?.room) {
-      setRoom(result.room);
-      setAuctionResult({ id: `${currentPlayer.id}-${Date.now()}`, kind: "bid", isMine: false, playerName: currentPlayer.name, teamName: ownTeam.name, amount: result.room.currentBid });
+    if (result?.bid) {
+      setRoom((current) => current && current.currentPlayerId === result.bid.playerId
+        ? { ...current, currentBid: result.bid.amount, currentBidder: result.bid.teamId, endsAt: result.bid.endsAt }
+        : current);
+      setAuctionResult({ id: `${currentPlayer.id}-${Date.now()}`, kind: "bid", isMine: false, playerName: currentPlayer.name, teamName: ownTeam.name, amount: result.bid.amount });
+    } else {
+      setAuctionResult(null);
     }
+    setPendingBidAmount(null);
     setBidPending(false);
   };
 
@@ -535,7 +565,7 @@ function App() {
                   <label>Minimum squad<input type="number" min={11} max={25} value={settings.minSquadSize} onChange={(event) => setSettings({ ...settings, minSquadSize: Number(event.target.value) })} /></label>
                   <label>Maximum squad<input type="number" min={settings.minSquadSize} max={25} value={settings.maxSquadSize} onChange={(event) => setSettings({ ...settings, maxSquadSize: Number(event.target.value) })} /></label>
                   <label>Team purse <small>(lakhs)</small><input type="number" min={1} value={settings.purse} onChange={(event) => setSettings({ ...settings, purse: Number(event.target.value) })} /></label>
-                  <label>Bid timer <small>(seconds)</small><input type="number" min={5} max={180} value={settings.timerSeconds} onChange={(event) => setSettings({ ...settings, timerSeconds: Number(event.target.value) })} /></label>
+                  <label>Bid timer <small>(seconds, minimum 10)</small><input type="number" min={10} max={180} value={settings.timerSeconds} onChange={(event) => setSettings({ ...settings, timerSeconds: Number(event.target.value) })} /></label>
                   <label className="check-label"><input type="checkbox" checked={settings.allowDuplicateTeams} onChange={(event) => setSettings({ ...settings, allowDuplicateTeams: event.target.checked })} /> Allow duplicate team names</label>
                   <div className="bid-tier-editor">{settings.bidTiers.map((tier, index) => {
                     const previous = index > 0 ? settings.bidTiers[index - 1].below : null;
@@ -555,12 +585,12 @@ function App() {
             <div className="auction-main">
               <div className="auction-overline"><span><span className="live-dot" /> LIVE AUCTION</span><span>PLAYER {room.players.filter((player) => ["sold", "unsold"].includes(player.state)).length + 1} OF {room.players.length}<button className="sound-toggle" onClick={toggleAuctionSound} aria-label={soundEnabled ? "Mute auction sounds" : "Enable auction sounds"} title={soundEnabled ? "Mute auction sounds" : "Enable auction sounds"}>{soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}</button></span></div>
               <section className="current-player-card">
-                <div className={`auction-feedback-slot ${auctionResult ? `feedback-${auctionResult.kind} ${auctionResult.isMine ? "feedback-mine" : ""}` : "feedback-empty"}`} role="status" aria-live="assertive">{auctionResult ? <><strong>{auctionResult.kind === "bid" ? "BID PLACED" : auctionResult.kind === "unsold" ? "UNSOLD" : auctionResult.isMine ? "SOLD TO YOUR TEAM" : "SOLD"}</strong><span>{auctionResult.playerName}{auctionResult.kind === "sold" ? ` · ${auctionResult.isMine ? "Your team" : auctionResult.teamName ?? "Another team"} · ${money(auctionResult.amount ?? 0)}` : auctionResult.kind === "bid" ? ` · ${money(auctionResult.amount ?? 0)} · you're leading` : " · No winning bid"}</span></> : <span className="feedback-placeholder">Auction update appears here</span>}</div>
+                <div className={`auction-feedback-slot ${auctionResult ? `feedback-${auctionResult.kind} ${auctionResult.isMine ? "feedback-mine" : ""}` : "feedback-empty"}`} role="status" aria-live="assertive">{auctionResult ? <><strong>{auctionResult.kind === "pending" ? "SUBMITTING BID" : auctionResult.kind === "bid" ? "BID PLACED" : auctionResult.kind === "unsold" ? "UNSOLD" : auctionResult.isMine ? "SOLD TO YOUR TEAM" : "SOLD"}</strong><span>{auctionResult.playerName}{auctionResult.kind === "pending" ? ` · Sending ${money(auctionResult.amount ?? 0)} for validation` : auctionResult.kind === "sold" ? ` · ${auctionResult.isMine ? "Your team" : auctionResult.teamName ?? "Another team"} · ${money(auctionResult.amount ?? 0)}` : auctionResult.kind === "bid" ? ` · ${money(auctionResult.amount ?? 0)} · you're leading` : " · No winning bid"}</span></> : <span className="feedback-placeholder">Auction update appears here</span>}</div>
                 <div className="player-tag">{currentSet?.toUpperCase() ?? "PLAYER SET"} SET <span>·</span> {currentPlayer?.role ?? "PLAYER"} <span>·</span> {currentPlayer?.status?.toUpperCase() ?? "—"}</div>
                 <h2>{currentPlayer?.name ?? "Waiting for next player"}</h2>
                 <div className="base-price">BASE PRICE <b>{currentPlayer ? money(currentPlayer.basePrice) : "—"}</b></div>
                 <div className="auction-divider" />
-                <div className="bid-display"><div><small>CURRENT BID</small><strong>{money(room.currentBid)}</strong><span>{room.currentBidder ? `Bid by ${room.participants.find((person) => person.team?.id === room.currentBidder)?.team?.name ?? "Team"}` : "Opening bid"}</span></div><AuctionCountdown endsAt={room.endsAt} /></div>
+                <div className="bid-display"><div><small>{bidPending ? "BID BEING SUBMITTED" : "CURRENT BID"}</small><strong>{money(pendingBidAmount ?? room.currentBid)}</strong><span>{bidPending ? "Awaiting server confirmation" : room.currentBidder ? `Bid by ${room.participants.find((person) => person.team?.id === room.currentBidder)?.team?.name ?? "Team"}` : "Opening bid"}</span></div><AuctionCountdown endsAt={room.endsAt} /></div>
                 <button className="button bid-button" disabled={!ownTeam || !currentPlayer || busy || bidPending || ownTeam.locked || ownTeam.squad.length >= room.settings.maxSquadSize || room.currentBidder === ownTeam.id} onClick={placeBid}><span>{bidPending ? "Placing bid" : room.currentBidder === ownTeam?.id ? "Your team is leading" : "Place bid"}</span><b>{room.currentBidder === ownTeam?.id ? "Waiting" : money(nextBid(room))}</b>{bidPending ? <LoaderCircle className="bid-spinner" size={19} /> : <ArrowRight size={19} />}</button>
                 {room.currentBidder === ownTeam?.id && <p className="bid-turn-note" role="status">Your bid is leading. You can bid again after another team raises the offer.</p>}
                 {!ownTeam && <p className="center-note">{ownParticipant?.seatRole === "spectator" ? "You are watching live as a spectator; reclaim a player seat to bid." : "Choose a team before bidding."}</p>}

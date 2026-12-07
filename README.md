@@ -5,7 +5,7 @@ A real-time, room-based IPL-style auction game. The Express service is authorita
 ## Requirements and defaults
 
 - CSV headers: `name,role,status,basePrice`; `status` is `Indian` or `Overseas`, and prices/purse/bids are integer lakhs.
-- New rooms start with a 12,000 lakh (₹120 crore) purse and a 5-second bidding clock. The editable default bid ladder is 5 lakh below 1 crore, 10 lakh from 1–2 crore, 20 lakh from 2–5 crore, and 25 lakh above 5 crore. This is a simulation setting inspired by IPL-style auction increments, not an official rulebook.
+- New rooms start with a 12,000 lakh (₹120 crore) purse and a 10-second bidding clock. The editable default bid ladder is 5 lakh below 1 crore, 10 lakh from 1–2 crore, 20 lakh from 2–5 crore, and 25 lakh above 5 crore. This is a simulation setting inspired by IPL-style auction increments, not an official rulebook.
 - Teams may choose an IPL franchise identity or a custom name. Duplicate names are blocked case-insensitively unless the host enables them.
 - Tournament prompt options: round-robin, single-elimination, double-elimination; Impact Player is off by default. The prompt is for an external AI; the app does not simulate matches.
 

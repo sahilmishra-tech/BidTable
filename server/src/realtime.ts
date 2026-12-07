@@ -14,6 +14,10 @@ export function publishRoom(code: string, room: RoomState): void {
   io?.to(code).emit("room:state", room);
 }
 
+export function publishBid(code: string, bid: { playerId: string; amount: number; teamId: string; endsAt: number }): void {
+  io?.to(code).emit("auction:bid", bid);
+}
+
 function stopTimers(code: string): void {
   const timer = timers.get(code);
   if (timer) clearTimeout(timer);

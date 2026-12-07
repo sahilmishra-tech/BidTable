@@ -11,7 +11,7 @@ import {
 import type { RoomState, Team } from "./domain.js";
 import { fingerprintPlayers, importPlayers } from "./csv.js";
 import { FriendRequest, PlayerPool, Room, RoomInvite, User, type RoomDocument } from "./models.js";
-import { publishRoom, scheduleAuctionTimer } from "./realtime.js";
+import { publishBid, publishRoom, scheduleAuctionTimer } from "./realtime.js";
 import { parseRoom, storeRoom } from "./persistence.js";
 
 const router = Router();
@@ -168,7 +168,7 @@ router.post("/rooms", requireAuth, async (req, res, next) => {
     const host = req.identity!;
     const room = await Room.create({
       code, hostId: host.id, phase: "lobby",
-      settings: { minSquadSize: 11, maxSquadSize: 15, purse: 12000, timerSeconds: 5, bidTiers: DEFAULT_BID_TIERS, allowDuplicateTeams: false, roleRequirements: {} },
+      settings: { minSquadSize: 11, maxSquadSize: 15, purse: 12000, timerSeconds: 10, bidTiers: DEFAULT_BID_TIERS, allowDuplicateTeams: false, roleRequirements: {} },
       participants: [{ userId: host.id, username: host.username, guest: host.guest }],
       players: [], currentBid: 0, trades: [], exportOptions: { impactPlayer: false, format: "round-robin" }
     });
@@ -262,7 +262,7 @@ router.put("/rooms/:code/settings", requireAuth, async (req, res, next) => {
       minSquadSize: z.number().int().min(11).max(25),
       maxSquadSize: z.number().int().min(11).max(25),
       purse: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-      timerSeconds: z.number().int().min(5).max(180),
+      timerSeconds: z.number().int().min(10).max(180),
       bidTiers: z.array(z.object({ below: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(), increment: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) })).min(1),
       allowDuplicateTeams: z.boolean(),
       roleRequirements: z.record(z.string(), z.number().int().min(0)).default({})
@@ -429,6 +429,7 @@ router.post("/rooms/:code/start", requireAuth, async (req, res, next) => {
     state.players = prepareAuctionSets(state.players);
     const current = nextAvailableAuctionPlayer(state);
     if (!current) throw new DomainError("No available players remain.");
+    state.settings.timerSeconds = Math.max(10, state.settings.timerSeconds);
     state.phase = "auction";
     state.currentPlayerId = current.id;
     current.state = "current";
@@ -472,12 +473,20 @@ router.post("/rooms/:code/bid", requireAuth, async (req, res, next) => {
     const amount = z.number().int().parse(req.body.amount);
     if (!state.endsAt || state.endsAt <= Date.now()) throw new DomainError("The bidding window has ended. Wait for the next player.", 409);
     validateBid(state, team, amount);
+    state.settings.timerSeconds = Math.max(10, state.settings.timerSeconds);
+    const endsAt = Date.now() + state.settings.timerSeconds * 1000;
+    const update = await Room.updateOne(
+      { _id: doc._id, __v: doc.__v, phase: "auction", currentPlayerId: state.currentPlayerId, endsAt: { $gt: Date.now() } },
+      { $set: { currentBid: amount, currentBidder: team.id, endsAt, settings: state.settings }, $inc: { __v: 1 } }
+    );
+    if (update.modifiedCount !== 1) throw new DomainError("The auction changed while your bid was being placed. Check the current bid and try again.", 409);
     state.currentBid = amount;
     state.currentBidder = team.id;
-    state.endsAt = Date.now() + state.settings.timerSeconds * 1000;
-    const saved = await broadcast(doc, state);
-    scheduleAuctionTimer(saved);
-    res.json({ room: saved });
+    state.endsAt = endsAt;
+    const bid = { playerId: state.currentPlayerId!, amount, teamId: team.id, endsAt };
+    publishBid(state.code, bid);
+    scheduleAuctionTimer(state);
+    res.json({ bid });
   } catch (error) { next(error); }
 });
 
