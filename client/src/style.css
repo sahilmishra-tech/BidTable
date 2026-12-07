@@ -272,6 +272,19 @@ input:focus,select:focus { border-color: var(--mint)!important; box-shadow: 0 0 
 .trade-status { color: var(--yellow); font: 9px 'DM Mono',monospace; }
 .trade-status.accepted { color: var(--mint); }.trade-status.declined { color: var(--coral); }
 .trade-actions { flex: 0 0 auto; align-items: center; }
+.incoming-trade { margin-bottom: 14px; border-color: rgba(255, 194, 75, .35); }
+.incoming-trade-body { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.incoming-trade-body b { font-size: 12px; }
+.incoming-trade + .squads-layout { margin-top: 0; }
+.team-squad { border-top: 1px solid rgba(255,255,255,.055); padding: 10px 0; }
+.team-squad summary { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; cursor: pointer; }
+.team-squad summary > div { flex: 1; }
+.team-squad summary b { display: block; font-size: 12px; }
+.team-squad summary small { display: block; color: var(--subtle); margin-top: 4px; }
+.team-squad-list { display: grid; gap: 6px; margin-top: 8px; padding: 8px; border-radius: 7px; background: rgba(255,255,255,.035); }
+.team-squad-list div { display: flex; justify-content: space-between; gap: 8px; }
+.team-squad-list span { font-size: 10px; }
+.team-squad-list small { color: var(--subtle); font-size: 9px; }
 .trade-resolution-note { color: var(--coral)!important; line-height: 1.4; }
 .validation-row { align-items: flex-start; }
 .validation-row > div { flex: 1; }
