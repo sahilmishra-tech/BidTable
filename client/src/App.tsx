@@ -215,12 +215,6 @@ function App() {
   }, [room?.code, token, roomSocketUrl]);
 
   useEffect(() => {
-    if (!auctionResult) return;
-    const timer = window.setTimeout(() => setAuctionResult(null), 1800);
-    return () => window.clearTimeout(timer);
-  }, [auctionResult?.id]);
-
-  useEffect(() => {
     const unlock = () => unlockAuctionAudio();
     window.addEventListener("pointerdown", unlock, { once: true });
     window.addEventListener("keydown", unlock, { once: true });
@@ -561,7 +555,7 @@ function App() {
             <div className="auction-main">
               <div className="auction-overline"><span><span className="live-dot" /> LIVE AUCTION</span><span>PLAYER {room.players.filter((player) => ["sold", "unsold"].includes(player.state)).length + 1} OF {room.players.length}<button className="sound-toggle" onClick={toggleAuctionSound} aria-label={soundEnabled ? "Mute auction sounds" : "Enable auction sounds"} title={soundEnabled ? "Mute auction sounds" : "Enable auction sounds"}>{soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}</button></span></div>
               <section className="current-player-card">
-                {auctionResult && <div className={`auction-feedback feedback-${auctionResult.kind} ${auctionResult.isMine ? "feedback-mine" : ""}`} role="status" aria-live="assertive"><strong>{auctionResult.kind === "bid" ? "BID PLACED" : auctionResult.kind === "unsold" ? "UNSOLD" : auctionResult.isMine ? "SOLD TO YOUR TEAM" : "SOLD"}</strong><span>{auctionResult.playerName}{auctionResult.kind === "sold" ? ` · ${auctionResult.isMine ? "Your team" : auctionResult.teamName ?? "Another team"} · ${money(auctionResult.amount ?? 0)}` : auctionResult.kind === "bid" ? ` · ${money(auctionResult.amount ?? 0)} · you're leading` : " · No winning bid"}</span></div>}
+                <div className={`auction-feedback-slot ${auctionResult ? `feedback-${auctionResult.kind} ${auctionResult.isMine ? "feedback-mine" : ""}` : "feedback-empty"}`} role="status" aria-live="assertive">{auctionResult ? <><strong>{auctionResult.kind === "bid" ? "BID PLACED" : auctionResult.kind === "unsold" ? "UNSOLD" : auctionResult.isMine ? "SOLD TO YOUR TEAM" : "SOLD"}</strong><span>{auctionResult.playerName}{auctionResult.kind === "sold" ? ` · ${auctionResult.isMine ? "Your team" : auctionResult.teamName ?? "Another team"} · ${money(auctionResult.amount ?? 0)}` : auctionResult.kind === "bid" ? ` · ${money(auctionResult.amount ?? 0)} · you're leading` : " · No winning bid"}</span></> : <span className="feedback-placeholder">Auction update appears here</span>}</div>
                 <div className="player-tag">{currentSet?.toUpperCase() ?? "PLAYER SET"} SET <span>·</span> {currentPlayer?.role ?? "PLAYER"} <span>·</span> {currentPlayer?.status?.toUpperCase() ?? "—"}</div>
                 <h2>{currentPlayer?.name ?? "Waiting for next player"}</h2>
                 <div className="base-price">BASE PRICE <b>{currentPlayer ? money(currentPlayer.basePrice) : "—"}</b></div>
