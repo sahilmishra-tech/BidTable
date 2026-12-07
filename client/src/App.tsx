@@ -1,19 +1,39 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { io, type Socket } from "socket.io-client";
 import {
   ArrowLeft, ArrowRight, Bell, Check, ChevronDown, CircleHelp, Copy, Crown, Download,
-  FileText, Heart, LogOut, Menu, Plus, Search, ShieldCheck, Sparkles, Timer, Trophy,
-  Users, Wallet, X
+  FileText, Heart, LoaderCircle, LogOut, Menu, Plus, Search, ShieldCheck, Sparkles,
+  Timer, Trophy, Users, Volume2, VolumeX, Wallet, X
 } from "lucide-react";
 import { API_URL, request } from "./api";
 import { nextBid } from "./auction";
+import { playAuctionSound, unlockAuctionAudio } from "./sounds";
 import type { FriendData, Identity, Player, Room, Team } from "./types";
 import samplePlayersCsv from "../../sample-players.csv?raw";
 
 type AuthResponse = { token: string; identity: Identity; recoveryCode?: string };
+type AuctionFeedback = { id: string; kind: "bid" | "outbid" | "sold" | "unsold"; playerName: string; teamName?: string; amount?: number; isMine: boolean };
 const franchises = ["Chennai Super Kings", "Delhi Capitals", "Gujarat Titans", "Kolkata Knight Riders", "Lucknow Super Giants", "Mumbai Indians", "Punjab Kings", "Rajasthan Royals", "Royal Challengers Bengaluru", "Sunrisers Hyderabad"];
 const defaultBidTiers = [{ below: 100, increment: 5 }, { below: 200, increment: 10 }, { below: 500, increment: 20 }, { below: null, increment: 25 }];
 const money = (lakhs: number) => `₹${lakhs >= 100 ? `${(lakhs / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })} Cr` : `${lakhs} L`}`;
+
+function AuctionCountdown({ endsAt }: { endsAt?: number }) {
+  const [secondsLeft, setSecondsLeft] = useState(() => endsAt ? Math.max(0, Math.ceil((endsAt - Date.now()) / 1000)) : 0);
+
+  useEffect(() => {
+    if (!endsAt) {
+      setSecondsLeft(0);
+      return;
+    }
+    const update = () => setSecondsLeft(Math.max(0, Math.ceil((endsAt - Date.now()) / 1000)));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [endsAt]);
+
+  return <div className={`countdown ${secondsLeft <= 5 ? "urgent" : ""}`}><Timer size={15} /><b>{String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:{String(secondsLeft % 60).padStart(2, "0")}</b><small>TIME LEFT</small></div>;
+}
+
 function App() {
   const [identity, setIdentity] = useState<Identity | null>(() => {
     try { return JSON.parse(localStorage.getItem("auction-identity") ?? "null") as Identity | null; } catch { return null; }
@@ -43,13 +63,18 @@ function App() {
   const [rowErrors, setRowErrors] = useState<string[]>([]);
   const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
   const [playerDraft, setPlayerDraft] = useState({ name: "", role: "", status: "Indian" as Player["status"], basePrice: 0 });
-  const [clock, setClock] = useState(0);
+  const [bidPending, setBidPending] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem("auction-sound") !== "off");
+  const [auctionResult, setAuctionResult] = useState<AuctionFeedback | null>(null);
   const [selectedXI, setSelectedXI] = useState<string[]>([]);
   const [tradeTarget, setTradeTarget] = useState("");
   const [tradeOffer, setTradeOffer] = useState("");
   const [tradeRequest, setTradeRequest] = useState("");
   const [tournamentPrompt, setTournamentPrompt] = useState("");
   const [mobileMenu, setMobileMenu] = useState(false);
+  const previousRoomRef = useRef<Room | null>(null);
+  const soundEnabledRef = useRef(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
 
   const ownParticipant = room?.participants.find((person) => person.userId === identity?.id);
   const ownTeam = (ownParticipant?.seatRole ?? "player") === "player" ? ownParticipant?.team : undefined;
@@ -140,6 +165,7 @@ function App() {
 
   useEffect(() => {
     if (!room || !token) return;
+    previousRoomRef.current = null;
     setSocketStatus("connecting");
     const socket: Socket = io(roomSocketUrl, { auth: { token }, transports: ["websocket", "polling"] });
     socket.on("connect", () => {
@@ -151,22 +177,58 @@ function App() {
     socket.on("disconnect", () => setSocketStatus("disconnected"));
     socket.on("connect_error", () => setSocketStatus("disconnected"));
     socket.on("room:state", (next: Room) => {
+      const previous = previousRoomRef.current;
+      const ownTeamId = next.participants.find((person) => person.userId === identity?.id)?.team?.id;
+      if (previous?.currentPlayerId) {
+        const completedPlayer = next.players.find((player) => player.id === previous.currentPlayerId && (player.state === "sold" || player.state === "unsold"));
+        if (completedPlayer) {
+          const sold = completedPlayer.state === "sold";
+          const winningTeam = next.participants.find((person) => person.team?.id === completedPlayer.soldTo)?.team;
+          const isMine = Boolean(sold && winningTeam && winningTeam.id === ownTeamId);
+          setAuctionResult({
+            id: `${completedPlayer.id}-${Date.now()}`,
+            kind: sold ? "sold" : "unsold",
+            isMine,
+            playerName: completedPlayer.name,
+            teamName: winningTeam?.name,
+            amount: completedPlayer.soldPrice
+          });
+          if (soundEnabledRef.current) playAuctionSound(isMine ? "win" : sold ? "sold" : "unsold");
+        }
+      }
+      if (previous && previous.currentPlayerId === next.currentPlayerId && previous.currentBidder !== next.currentBidder && next.currentBidder) {
+        const player = next.players.find((item) => item.id === next.currentPlayerId);
+        const leadingTeam = next.participants.find((person) => person.team?.id === next.currentBidder)?.team;
+        const kind = next.currentBidder === ownTeamId ? "bid" : previous.currentBidder === ownTeamId ? "outbid" : undefined;
+        if (kind && player) {
+          setAuctionResult({ id: `${player.id}-${Date.now()}`, kind, isMine: false, playerName: player.name, teamName: leadingTeam?.name, amount: next.currentBid });
+        }
+        if (soundEnabledRef.current) playAuctionSound(kind ?? "bid");
+      }
+      previousRoomRef.current = next;
       setRoom(next);
       setSettings(next.settings);
       const own = next.participants.find((person) => person.userId === identity?.id)?.team;
       if (own) setSelectedXI(own.playingXi);
     });
-    socket.on("auction:clock", (seconds: number) => setClock(seconds));
     return () => { socket.disconnect(); };
   }, [room?.code, token, roomSocketUrl]);
 
   useEffect(() => {
-    if (!room?.endsAt || room.phase !== "auction") { setClock(0); return; }
-    const update = () => setClock(Math.max(0, Math.ceil((room.endsAt! - Date.now()) / 1000)));
-    update();
-    const timer = window.setInterval(update, 250);
-    return () => window.clearInterval(timer);
-  }, [room?.endsAt, room?.phase]);
+    if (!auctionResult) return;
+    const timer = window.setTimeout(() => setAuctionResult(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [auctionResult?.id]);
+
+  useEffect(() => {
+    const unlock = () => unlockAuctionAudio();
+    window.addEventListener("pointerdown", unlock, { once: true });
+    window.addEventListener("keydown", unlock, { once: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
 
   useEffect(() => {
     if (!room || room.phase !== "complete") return;
@@ -243,11 +305,35 @@ function App() {
     } finally { setBusy(false); }
   };
 
-  const actionRoom = async (path: string, method = "POST", body: unknown = {}) => {
-    const result = await run(() => request<{ room: Room; prompt?: string; eligibleCount?: number }>(`/rooms/${room!.code}${path}`, { method, body: JSON.stringify(body) }));
+  const actionRoom = async (path: string, method = "POST", body: unknown = {}, success?: string) => {
+    const result = await run(() => request<{ room: Room; prompt?: string; eligibleCount?: number }>(`/rooms/${room!.code}${path}`, { method, body: JSON.stringify(body) }), success);
     if (result?.room) setRoom(result.room);
     if (result?.prompt) setTournamentPrompt(result.prompt);
     return result;
+  };
+
+  const placeBid = async () => {
+    if (!room || !ownTeam || !currentPlayer) return;
+    setBidPending(true);
+    const result = await run(() => request<{ room: Room }>(`/rooms/${room.code}/bid`, {
+      method: "POST",
+      body: JSON.stringify({ amount: nextBid(room) })
+    }));
+    if (result?.room) {
+      setRoom(result.room);
+      setAuctionResult({ id: `${currentPlayer.id}-${Date.now()}`, kind: "bid", isMine: false, playerName: currentPlayer.name, teamName: ownTeam.name, amount: result.room.currentBid });
+    }
+    setBidPending(false);
+  };
+
+  const toggleAuctionSound = () => {
+    const enabled = !soundEnabled;
+    setSoundEnabled(enabled);
+    localStorage.setItem("auction-sound", enabled ? "on" : "off");
+    if (enabled) {
+      unlockAuctionAudio();
+      playAuctionSound("bid");
+    }
   };
 
   const removeParticipant = async (userId: string, username: string) => {
@@ -473,14 +559,15 @@ function App() {
 
           {room.phase === "auction" && <div className="auction-layout">
             <div className="auction-main">
-              <div className="auction-overline"><span><span className="live-dot" /> LIVE AUCTION</span><span>PLAYER {room.players.filter((player) => ["sold", "unsold"].includes(player.state)).length + 1} OF {room.players.length}</span></div>
+              <div className="auction-overline"><span><span className="live-dot" /> LIVE AUCTION</span><span>PLAYER {room.players.filter((player) => ["sold", "unsold"].includes(player.state)).length + 1} OF {room.players.length}<button className="sound-toggle" onClick={toggleAuctionSound} aria-label={soundEnabled ? "Mute auction sounds" : "Enable auction sounds"} title={soundEnabled ? "Mute auction sounds" : "Enable auction sounds"}>{soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}</button></span></div>
               <section className="current-player-card">
                 <div className="player-tag">{currentPlayer?.role ?? "PLAYER"} <span>·</span> {currentPlayer?.status?.toUpperCase() ?? "—"}</div>
                 <h2>{currentPlayer?.name ?? "Waiting for next player"}</h2>
                 <div className="base-price">BASE PRICE <b>{currentPlayer ? money(currentPlayer.basePrice) : "—"}</b></div>
                 <div className="auction-divider" />
-                <div className="bid-display"><div><small>CURRENT BID</small><strong>{money(room.currentBid)}</strong><span>{room.currentBidder ? `Bid by ${room.participants.find((person) => person.team?.id === room.currentBidder)?.team?.name ?? "Team"}` : "Opening bid"}</span></div><div className={`countdown ${clock <= 5 ? "urgent" : ""}`}><Timer size={15} /><b>{String(Math.floor(clock / 60)).padStart(2, "0")}:{String(clock % 60).padStart(2, "0")}</b><small>TIME LEFT</small></div></div>
-                <button className="button bid-button" disabled={!ownTeam || !currentPlayer || busy || ownTeam.locked || ownTeam.squad.length >= room.settings.maxSquadSize} onClick={() => actionRoom("/bid", "POST", { amount: nextBid(room) })}><span>Place bid</span><b>{money(nextBid(room))}</b><ArrowRight size={19} /></button>
+                <div className="bid-display"><div><small>CURRENT BID</small><strong>{money(room.currentBid)}</strong><span>{room.currentBidder ? `Bid by ${room.participants.find((person) => person.team?.id === room.currentBidder)?.team?.name ?? "Team"}` : "Opening bid"}</span></div><AuctionCountdown endsAt={room.endsAt} /></div>
+                <button className="button bid-button" disabled={!ownTeam || !currentPlayer || busy || bidPending || ownTeam.locked || ownTeam.squad.length >= room.settings.maxSquadSize || room.currentBidder === ownTeam.id} onClick={placeBid}><span>{bidPending ? "Placing bid" : room.currentBidder === ownTeam?.id ? "Your team is leading" : "Place bid"}</span><b>{room.currentBidder === ownTeam?.id ? "Waiting" : money(nextBid(room))}</b>{bidPending ? <LoaderCircle className="bid-spinner" size={19} /> : <ArrowRight size={19} />}</button>
+                {room.currentBidder === ownTeam?.id && <p className="bid-turn-note" role="status">Your bid is leading. You can bid again after another team raises the offer.</p>}
                 {!ownTeam && <p className="center-note">{ownParticipant?.seatRole === "spectator" ? "You are watching live as a spectator; reclaim a player seat to bid." : "Choose a team before bidding."}</p>}
                 {ownTeam && <div className="bid-guardrails"><span><Wallet size={13} /> Purse {money(ownTeam.purse)}</span><span><Users size={13} /> {ownTeam.squad.length}/{room.settings.maxSquadSize} players</span><span>Overseas {ownTeam.squad.filter((player) => player.status === "Overseas").length}/6</span></div>}
               </section>
@@ -490,9 +577,9 @@ function App() {
               <section className="panel team-purse-panel"><div className="section-heading"><span className="heading-icon"><Wallet size={17} /></span><div><h2>Team purses</h2><p>Current purse and squad sizes.</p></div></div>
                 {room.participants.filter((person) => (person.seatRole ?? "player") === "player" && person.team).map((person) => <div className="purse-row" key={person.team!.id}><div className="purse-team-name"><span className="team-initial small-team-initial">{person.team!.name.slice(0, 2).toUpperCase()}</span><div><b>{person.team!.name}</b><small>{person.team!.squad.length}/{room.settings.maxSquadSize} players</small></div></div><div className="purse-amount"><b>{money(person.team!.purse)}</b><div className="purse-bar"><span style={{ width: `${Math.min(100, (person.team!.purse / room.settings.purse) * 100)}%` }} /></div></div></div>)}
               </section>
-              <section className="panel recent-players"><div className="section-heading"><span className="heading-icon"><Trophy size={17} /></span><div><h2>Recently sold</h2><p>Deals made this auction.</p></div></div>
-                {room.players.filter((player) => player.state === "sold").slice(-5).reverse().map((player) => <div className="sold-row" key={player.id}><div><b>{player.name}</b><small>{room.participants.find((person) => person.team?.id === player.soldTo)?.team?.name}</small></div><strong>{money(player.soldPrice ?? 0)}</strong></div>)}
-                {!room.players.some((player) => player.state === "sold") && <div className="empty-mini">No players sold yet.</div>}
+              <section className="panel recent-players"><div className="section-heading"><span className="heading-icon"><Trophy size={17} /></span><div><h2>Recent results</h2><p>Sold and unsold players.</p></div></div>
+                {room.players.filter((player) => player.state === "sold" || player.state === "unsold").slice(-5).reverse().map((player) => <div className="sold-row" key={player.id}><div><b>{player.name}</b><small>{player.state === "sold" ? room.participants.find((person) => person.team?.id === player.soldTo)?.team?.name : "Unsold"}</small></div><strong className={player.state === "unsold" ? "result-unsold" : ""}>{player.state === "sold" ? money(player.soldPrice ?? 0) : "UNSOLD"}</strong></div>)}
+                {!room.players.some((player) => player.state === "sold" || player.state === "unsold") && <div className="empty-mini">No auction results yet.</div>}
               </section>
               {host && <button className="button outline wide" onClick={() => refreshRoom().catch((caught) => setError(caught.message))}>Refresh room state</button>}
             </aside>
@@ -508,18 +595,23 @@ function App() {
                   {ownTeam.locked && <div className="alert success-alert"><Check size={15} /> Your team and playing XI are locked.</div>}
                 </>}
               </section>
-              <section className="panel trade-panel"><div className="section-heading"><span className="heading-icon coral-icon"><ArrowRight size={17} /></span><div><h2>Player-for-player trades</h2><p>Both managers must agree. Locked teams cannot trade.</p></div></div>
+              <section className="panel trade-panel"><div className="section-heading"><span className="heading-icon coral-icon"><ArrowRight size={17} /></span><div><h2>Player-for-player trades</h2><p>Both managers must accept. Competing offers close when a player is traded.</p></div></div>
                 {ownTeam?.locked ? <p className="helper-text">Your team is locked; trades are no longer available.</p> : <div className="trade-form">
                   <label>Trade with<select value={tradeTarget} onChange={(event) => setTradeTarget(event.target.value)}><option value="">Choose team…</option>{room.participants.filter((person) => (person.seatRole ?? "player") === "player" && person.team && person.team.id !== ownTeam?.id && !person.team.locked).map((person) => <option key={person.team!.id} value={person.team!.id}>{person.team!.name}</option>)}</select></label>
                   <label>You offer<select value={tradeOffer} onChange={(event) => setTradeOffer(event.target.value)}><option value="">Choose player…</option>{ownTeam?.squad.map((player) => <option key={player.id} value={player.id}>{player.name} · {player.status}</option>)}</select></label>
                   <label>Request in return<select value={tradeRequest} onChange={(event) => setTradeRequest(event.target.value)}><option value="">Choose player…</option>{room.participants.find((person) => person.team?.id === tradeTarget)?.team?.squad.map((player) => <option key={player.id} value={player.id}>{player.name} · {player.status}</option>)}</select></label>
-                  <button className="button outline" disabled={!tradeTarget || !tradeOffer || !tradeRequest || busy} onClick={() => actionRoom("/trades", "POST", { toTeamId: tradeTarget, offeredPlayerId: tradeOffer, requestedPlayerId: tradeRequest })}>Propose trade</button>
+                  <button className="button outline" disabled={!tradeTarget || !tradeOffer || !tradeRequest || busy} onClick={() => actionRoom("/trades", "POST", { toTeamId: tradeTarget, offeredPlayerId: tradeOffer, requestedPlayerId: tradeRequest }, "Trade proposed. Both managers must accept before it is applied.")}>Propose trade</button>
                 </div>}
                 {room.trades.map((trade, index) => {
                   const from = room.participants.find((person) => person.team?.id === trade.fromTeamId);
                   const to = room.participants.find((person) => person.team?.id === trade.toTeamId);
-                  const recipient = to?.userId === identity.id;
-                  return <div className="trade-row" key={`${trade.fromTeamId}-${index}`}><div><b>{from?.team?.name} ↔ {to?.team?.name}</b><small>{from?.team?.squad.find((player) => player.id === trade.offeredPlayerId)?.name} ↔ {to?.team?.squad.find((player) => player.id === trade.requestedPlayerId)?.name}</small></div><span className={`trade-status ${trade.status}`}>{trade.status}</span>{trade.status === "pending" && recipient && <div className="row-actions"><button className="icon-button good" onClick={() => actionRoom(`/trades/${index}/respond`, "POST", { action: "accept" })}><Check size={16} /></button><button className="icon-button" onClick={() => actionRoom(`/trades/${index}/respond`, "POST", { action: "decline" })}><X size={16} /></button></div>}</div>;
+                  const isParty = Boolean(identity && (from?.userId === identity.id || to?.userId === identity.id));
+                  const hasAccepted = Boolean(identity && trade.acceptedBy.includes(identity.id));
+                  const canAccept = Boolean(from?.team && to?.team && !from.team.locked && !to.team.locked);
+                  const offeredName = room.players.find((player) => player.id === trade.offeredPlayerId)?.name ?? from?.team?.squad.find((player) => player.id === trade.offeredPlayerId)?.name ?? "Unavailable player";
+                  const requestedName = room.players.find((player) => player.id === trade.requestedPlayerId)?.name ?? to?.team?.squad.find((player) => player.id === trade.requestedPlayerId)?.name ?? "Unavailable player";
+                  const acceptedNames = trade.acceptedBy.map((userId) => room.participants.find((person) => person.userId === userId)?.username).filter(Boolean).join(", ");
+                  return <div className="trade-row" key={`${trade.fromTeamId}-${index}`}><div><b>{from?.team?.name} ↔ {to?.team?.name}</b><small>{offeredName} ↔ {requestedName}</small>{trade.status === "pending" && trade.acceptedBy.length > 0 && <small>Accepted by {acceptedNames || "one manager"}; waiting for the other manager.</small>}{trade.resolutionNote && <small className="trade-resolution-note">{trade.resolutionNote}</small>}</div><span className={`trade-status ${trade.status}`}>{trade.status === "pending" ? `${trade.acceptedBy.length}/2 accepted` : trade.status}</span>{trade.status === "pending" && isParty && <div className="row-actions trade-actions">{!hasAccepted && <button className="button primary small" disabled={busy || !canAccept} title={!canAccept ? "Both teams must be unlocked to accept." : "Accept this trade"} onClick={() => actionRoom(`/trades/${index}/respond`, "POST", { action: "accept" }, "Your approval is recorded. The trade completes when both managers accept.")}><Check size={14} />Accept</button>}<button className="button outline small" disabled={busy} title="Reject this trade" onClick={() => actionRoom(`/trades/${index}/respond`, "POST", { action: "decline" }, "Trade rejected.")}><X size={14} />Reject</button></div>}</div>;
                 })}
               </section>
             </div>
@@ -537,6 +629,7 @@ function App() {
           </div>}
         </section>}
       </main>
+      {auctionResult && <div className={`auction-result-toast feedback-${auctionResult.kind} ${auctionResult.isMine ? "result-mine" : ""}`} role="status" aria-live="assertive"><strong>{auctionResult.kind === "bid" ? "BID PLACED" : auctionResult.kind === "outbid" ? "YOU'RE OUTBID" : auctionResult.kind === "unsold" ? "UNSOLD" : auctionResult.isMine ? "SOLD TO YOUR TEAM" : "SOLD"}</strong><span>{auctionResult.playerName}</span>{auctionResult.kind === "bid" && <small>Your offer: {money(auctionResult.amount ?? 0)} · you're leading</small>}{auctionResult.kind === "outbid" && <small>{auctionResult.teamName ?? "Another team"} is leading · {money(auctionResult.amount ?? 0)}</small>}{auctionResult.kind === "sold" && <small>{auctionResult.isMine ? "Your team bought this player" : `Bought by ${auctionResult.teamName ?? "another team"}`} · {money(auctionResult.amount ?? 0)}</small>}{auctionResult.kind === "unsold" && <small>No winning bid</small>}</div>}
       <footer className="site-footer"><span>© BIDROOM 2026</span><span>AUCTION RULES ARE CONFIGURABLE · PLAY FAIR</span><a href="https://github.com/" target="_blank" rel="noreferrer">HOW IT WORKS <ArrowRight size={12} /></a></footer>
     </div>
   );

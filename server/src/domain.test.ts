@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   activePlayerCount, buildMarkdownExport, buildTournamentPrompt, claimPlayerSeat, DEFAULT_BID_TIERS, DomainError, finalizeTeams,
-  manualEndAuction, removePlayerSeat, validateBid, validatePlayingXi, validateTrade
+  manualEndAuction, removePlayerSeat, respondToTrade, validateBid, validatePlayingXi, validateTrade
 } from "./domain.js";
 import type { Player, RoomState, Team } from "./domain.js";
 
@@ -29,15 +29,16 @@ describe("auction validation", () => {
     const team = makeTeam("a", []);
     const room = makeRoom([team]);
     expect(() => validateBid(room, team, 50)).not.toThrow();
-    expect(() => validateBid({ ...room, currentBidder: "a" }, team, 55)).not.toThrow();
-    expect(() => validateBid({ ...room, currentBid: 100, currentBidder: "a" }, team, 105)).toThrow("next valid bid is 110");
-    expect(() => validateBid({ ...room, currentBid: 500, currentBidder: "a" }, team, 525)).not.toThrow();
+    expect(() => validateBid({ ...room, currentBid: 55, currentBidder: "a" }, team, 60)).toThrow("Wait for another team");
+    expect(() => validateBid({ ...room, currentBidder: "other" }, team, 55)).not.toThrow();
+    expect(() => validateBid({ ...room, currentBid: 100, currentBidder: "other" }, team, 105)).toThrow("next valid bid is 110");
+    expect(() => validateBid({ ...room, currentBid: 500, currentBidder: "other" }, team, 525)).not.toThrow();
   });
 
   it("rejects bids exceeding purse, maximum squad size, and overseas limit", () => {
     const expensive = makeRoom([makeTeam("a", [])]);
     expensive.currentBid = 6000;
-    expensive.currentBidder = "a";
+    expensive.currentBidder = "other";
     expect(() => validateBid(expensive, expensive.participants[0].team!, 6025)).toThrow("remaining purse");
 
     const full = makeRoom([makeTeam("b", Array.from({ length: 15 }, (_, i) => player(String(i))))]);
@@ -112,6 +113,50 @@ describe("squads, trades, and final validation", () => {
     to.squad = [player("requested")];
     room.settings.minSquadSize = 11;
     expect(() => validateTrade(room, trade)).toThrow("squad size");
+  });
+
+  it("completes a trade only after both managers accept and allows either to reject", () => {
+    const from = makeTeam("from", [player("offered")]);
+    const to = makeTeam("to", [player("requested")]);
+    const room = makeRoom([from, to]);
+    room.settings.minSquadSize = 1;
+    const trade: RoomState["trades"][number] = { fromTeamId: from.id, toTeamId: to.id, offeredPlayerId: "offered", requestedPlayerId: "requested", acceptedBy: [], status: "pending" };
+    room.trades.push(trade);
+
+    expect(() => respondToTrade(room, trade, "outsider", "accept")).toThrow("Only a manager in this trade");
+    respondToTrade(room, trade, from.managerId, "accept");
+    expect(trade.status).toBe("pending");
+    expect(from.squad[0].id).toBe("offered");
+    expect(() => respondToTrade(room, trade, from.managerId, "accept")).toThrow("already accepted");
+
+    respondToTrade(room, trade, to.managerId, "accept");
+    expect(trade.status).toBe("accepted");
+    expect(from.squad[0].id).toBe("requested");
+    expect(to.squad[0].id).toBe("offered");
+
+    const rejected: RoomState["trades"][number] = { ...trade, acceptedBy: [], status: "pending" };
+    room.trades.push(rejected);
+    respondToTrade(room, rejected, from.managerId, "decline");
+    expect(rejected.status).toBe("declined");
+    expect(rejected.resolutionNote).toContain("Rejected by");
+  });
+
+  it("declines competing pending offers when the requested player is traded", () => {
+    const firstManager = makeTeam("first", [player("first-offer")]);
+    const targetManager = makeTeam("target", [player("target-player"), player("target-other")]);
+    const otherManager = makeTeam("other", [player("other-offer")]);
+    const room = makeRoom([firstManager, targetManager, otherManager]);
+    room.settings.minSquadSize = 1;
+    const winningOffer: RoomState["trades"][number] = { fromTeamId: "first", toTeamId: "target", offeredPlayerId: "first-offer", requestedPlayerId: "target-player", acceptedBy: [], status: "pending" };
+    const competingOffer: RoomState["trades"][number] = { fromTeamId: "other", toTeamId: "target", offeredPlayerId: "other-offer", requestedPlayerId: "target-player", acceptedBy: [], status: "pending" };
+    room.trades.push(winningOffer, competingOffer);
+
+    respondToTrade(room, winningOffer, firstManager.managerId, "accept");
+    respondToTrade(room, winningOffer, targetManager.managerId, "accept");
+
+    expect(winningOffer.status).toBe("accepted");
+    expect(competingOffer.status).toBe("declined");
+    expect(competingOffer.resolutionNote).toContain("traded in another completed offer");
   });
 
   it("disqualifies underfilled and unlocked teams with clear reasons", () => {

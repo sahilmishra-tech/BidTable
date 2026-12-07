@@ -6,7 +6,7 @@ import { z } from "zod";
 import { requireAccount, requireAuth, signToken } from "./auth.js";
 import {
   activePlayerCount, buildMarkdownExport, buildTournamentPrompt, claimPlayerSeat, closeCurrentPlayer, DEFAULT_BID_TIERS,
-  DomainError, finalizeTeams, manualEndAuction, removePlayerSeat, validateBid, validatePlayingXi, validateTrade
+  DomainError, finalizeTeams, manualEndAuction, removePlayerSeat, respondToTrade, validateBid, validatePlayingXi, validateTrade
 } from "./domain.js";
 import type { RoomState, Team } from "./domain.js";
 import { importPlayers } from "./csv.js";
@@ -487,7 +487,7 @@ router.post("/rooms/:code/trades", requireAuth, async (req, res, next) => {
     const from = teamOf(state, req.identity!.id);
     if (from.locked) throw new DomainError("Your team is locked.");
     const toTeamId = z.string().parse(req.body.toTeamId);
-    const trade = { fromTeamId: from.id, toTeamId, offeredPlayerId: z.string().parse(req.body.offeredPlayerId), requestedPlayerId: z.string().parse(req.body.requestedPlayerId), acceptedBy: [req.identity!.id], status: "pending" as const };
+    const trade = { fromTeamId: from.id, toTeamId, offeredPlayerId: z.string().parse(req.body.offeredPlayerId), requestedPlayerId: z.string().parse(req.body.requestedPlayerId), acceptedBy: [], status: "pending" as const };
     validateTrade(state, trade);
     state.trades.push(trade);
     await broadcast(doc, state);
@@ -502,27 +502,10 @@ router.post("/rooms/:code/trades/:index/respond", requireAuth, async (req, res, 
     if (state.phase !== "squads") throw new DomainError("Trades close when final team validation is complete.");
     const trade = state.trades[Number(pathParam(req.params.index))];
     if (!trade || trade.status !== "pending") throw new DomainError("Pending trade not found.", 404);
-    const recipient = state.participants.find((person) => person.team?.id === trade.toTeamId);
-    if (recipient?.userId !== req.identity!.id) throw new DomainError("Only the receiving manager can respond.", 403);
     const action = z.enum(["accept", "decline"]).parse(req.body.action);
-    if (action === "decline") trade.status = "declined";
-    else {
-      validateTrade(state, trade);
-      const from = teamOf(state, state.participants.find((person) => person.team?.id === trade.fromTeamId)!.userId);
-      const to = teamOf(state, req.identity!.id);
-      const offered = from.squad.find((player) => player.id === trade.offeredPlayerId)!;
-      const requested = to.squad.find((player) => player.id === trade.requestedPlayerId)!;
-      from.squad = from.squad.filter((player) => player.id !== offered.id).concat(requested);
-      to.squad = to.squad.filter((player) => player.id !== requested.id).concat(offered);
-      from.playingXi = from.playingXi.filter((id) => id !== offered.id);
-      to.playingXi = to.playingXi.filter((id) => id !== requested.id);
-      from.xiLocked = false;
-      to.xiLocked = false;
-      trade.acceptedBy.push(req.identity!.id);
-      trade.status = "accepted";
-    }
-    await broadcast(doc, state);
-    res.json({ room: state });
+    respondToTrade(state, trade, req.identity!.id, action);
+    const saved = await broadcast(doc, state);
+    res.json({ room: saved });
   } catch (error) { next(error); }
 });
 

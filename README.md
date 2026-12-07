@@ -15,9 +15,9 @@ A real-time, room-based IPL-style auction game. The Express service is authorita
 2. Copy `.env.example` to `.env` in the repository root and fill in:
    - `MONGODB_URI`: Atlas → **Connect** → **Drivers** → copy the connection string, replace `<username>`, `<password>`, `<cluster>`, and `<database>`. URL-encode special characters in the database password.
    - `JWT_SECRET`: generate a private key of at least 32 characters in PowerShell: `$bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes); [BitConverter]::ToString($bytes).Replace('-', '').ToLower()`. Keep it secret; changing it signs everyone out.
-   - `ALLOWED_ORIGINS`: list exact browser origins separated by commas, with no path or trailing slash. For local and deployed use, set `http://localhost:5173,http://127.0.0.1:5173,https://bidtable.onrender.com`.
+   - `ALLOWED_ORIGINS`: optional local development origins, separated by commas. The deployed website and API use the same Render origin, so this variable can be omitted from Render. Keep it in local `.env` when using Vite on port 5173 and the API on port 4000.
    - `PORT`: use `4000` locally; Render supplies this in production.
-   - `VITE_API_URL`: `http://localhost:4000` locally. Leave unset in production; the website will call the API and Socket.IO on the same Render origin.
+   - `VITE_API_URL`: `http://localhost:4000` locally. Leave unset in production; the website calls the API and Socket.IO on the same Render origin.
 3. Install and run:
 
    ```sh
@@ -82,7 +82,6 @@ Atlas creates the named database and collections when the application first writ
 3. In the service's **Environment** settings, add:
    - `MONGODB_URI` = the Atlas connection string from step 2
    - `JWT_SECRET` = generate a private random secret of at least 32 characters
-   - `ALLOWED_ORIGINS` = `http://localhost:5173,http://127.0.0.1:5173,https://bidtable.onrender.com`
    - `PORT` is supplied by Render. It is normally not necessary to add it yourself.
    - Do not set `VITE_API_URL` in Render. The production frontend automatically uses its own Render origin for API and Socket.IO requests.
 4. Create the service and wait for the deployment log to show that the API is listening.
@@ -101,7 +100,7 @@ You can also create the Render service from the repository's [`render.yaml`](./r
 ### Run the whole system locally
 
 1. In the repository root, copy `.env.example` to `.env`.
-2. Set `MONGODB_URI` to your Atlas connection string, `JWT_SECRET` to a private 32+ character secret, `ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,https://bidtable.onrender.com`, `PORT=4000`, and `VITE_API_URL=http://localhost:4000`.
+2. Set `MONGODB_URI` to your Atlas connection string, `JWT_SECRET` to a private 32+ character secret, `ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173`, `PORT=4000`, and `VITE_API_URL=http://localhost:4000`.
 3. In a VS Code terminal opened at the repository root, run:
 
    ```powershell

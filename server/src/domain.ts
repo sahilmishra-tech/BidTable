@@ -26,6 +26,16 @@ export interface Team {
   disqualifiedReason?: string;
 }
 
+export interface Trade {
+  fromTeamId: string;
+  toTeamId: string;
+  offeredPlayerId: string;
+  requestedPlayerId: string;
+  acceptedBy: string[];
+  status: "pending" | "accepted" | "declined";
+  resolutionNote?: string;
+}
+
 export interface BidTier {
   below: number | null;
   increment: number;
@@ -53,7 +63,7 @@ export interface RoomState {
   currentBid: number;
   currentBidder?: string;
   endsAt?: number;
-  trades: Array<{ fromTeamId: string; toTeamId: string; offeredPlayerId: string; requestedPlayerId: string; acceptedBy: string[]; status: "pending" | "accepted" | "declined" }>;
+  trades: Trade[];
   exportOptions: { impactPlayer: boolean; format: "round-robin" | "single-elimination" | "double-elimination" };
   updatedAt: number;
 }
@@ -117,6 +127,7 @@ export function bidIncrement(currentBid: number, tiers = DEFAULT_BID_TIERS): num
 export function validateBid(room: RoomState, team: Team, amount: number): void {
   if (room.phase !== "auction" || !room.currentPlayerId) throw new DomainError("There is no active auction bid.");
   if (team.locked) throw new DomainError("Your team is locked and cannot bid.");
+  if (room.currentBidder === team.id) throw new DomainError("Your team is leading. Wait for another team to bid before raising your offer.");
   if (!Number.isSafeInteger(amount) || amount < room.currentBid) throw new DomainError("A bid must be a whole-lakh amount at or above the current bid.");
   const expected = room.currentBidder ? room.currentBid + bidIncrement(room.currentBid, room.settings.bidTiers) : room.currentBid;
   if (amount !== expected) throw new DomainError(`The next valid bid is ${expected} lakhs.`);
@@ -172,6 +183,47 @@ export function validateTrade(room: RoomState, trade: RoomState["trades"][number
     }
     if (squad.filter((player) => player.status === "Overseas").length > 6) {
       throw new DomainError(`${team.name} would exceed the 6-player overseas limit.`);
+    }
+  }
+}
+
+export function respondToTrade(room: RoomState, trade: Trade, userId: string, action: "accept" | "decline"): void {
+  if (trade.status !== "pending") throw new DomainError("This trade is no longer pending.", 409);
+  const from = room.participants.find((person) => person.team?.id === trade.fromTeamId);
+  const to = room.participants.find((person) => person.team?.id === trade.toTeamId);
+  if (!from?.team || !to?.team || (from.seatRole ?? "player") !== "player" || (to.seatRole ?? "player") !== "player") {
+    throw new DomainError("Both trade managers must still have player seats.", 409);
+  }
+  if (userId !== from.userId && userId !== to.userId) throw new DomainError("Only a manager in this trade can respond.", 403);
+
+  if (action === "decline") {
+    trade.status = "declined";
+    trade.resolutionNote = `Rejected by ${room.participants.find((person) => person.userId === userId)?.username ?? "a manager"}.`;
+    return;
+  }
+  if (trade.acceptedBy.includes(userId)) throw new DomainError("You have already accepted this trade.", 409);
+
+  validateTrade(room, trade);
+  trade.acceptedBy.push(userId);
+  if (!trade.acceptedBy.includes(from.userId) || !trade.acceptedBy.includes(to.userId)) return;
+
+  const offered = from.team.squad.find((player) => player.id === trade.offeredPlayerId)!;
+  const requested = to.team.squad.find((player) => player.id === trade.requestedPlayerId)!;
+  from.team.squad = from.team.squad.filter((player) => player.id !== offered.id).concat(requested);
+  to.team.squad = to.team.squad.filter((player) => player.id !== requested.id).concat(offered);
+  from.team.playingXi = from.team.playingXi.filter((id) => id !== offered.id);
+  to.team.playingXi = to.team.playingXi.filter((id) => id !== requested.id);
+  from.team.xiLocked = false;
+  to.team.xiLocked = false;
+  trade.status = "accepted";
+  trade.resolutionNote = undefined;
+
+  const tradedPlayerIds = new Set([offered.id, requested.id]);
+  for (const otherTrade of room.trades) {
+    if (otherTrade === trade || otherTrade.status !== "pending") continue;
+    if (tradedPlayerIds.has(otherTrade.offeredPlayerId) || tradedPlayerIds.has(otherTrade.requestedPlayerId)) {
+      otherTrade.status = "declined";
+      otherTrade.resolutionNote = "A player in this proposal was traded in another completed offer.";
     }
   }
 }

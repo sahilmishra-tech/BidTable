@@ -9,7 +9,6 @@ import { parseRoom, storeRoom } from "./persistence.js";
 
 let io: Server;
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
-const clocks = new Map<string, ReturnType<typeof setInterval>>();
 
 export function publishRoom(code: string, room: RoomState): void {
   io?.to(code).emit("room:state", room);
@@ -19,17 +18,11 @@ function stopTimers(code: string): void {
   const timer = timers.get(code);
   if (timer) clearTimeout(timer);
   timers.delete(code);
-  const clock = clocks.get(code);
-  if (clock) clearInterval(clock);
-  clocks.delete(code);
 }
 
 export function scheduleAuctionTimer(room: RoomState): void {
   stopTimers(room.code);
   if (room.phase !== "auction" || !room.endsAt) return;
-  clocks.set(room.code, setInterval(() => {
-    io?.to(room.code).emit("auction:clock", Math.max(0, Math.ceil((room.endsAt! - Date.now()) / 1000)));
-  }, 250));
   timers.set(room.code, setTimeout(async () => {
     try {
       const doc = await Room.findOne({ code: room.code });

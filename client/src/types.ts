@@ -5,7 +5,7 @@ export type Room = {
   settings: { minSquadSize: number; maxSquadSize: number; purse: number; timerSeconds: number; bidTiers: { below: number | null; increment: number }[]; allowDuplicateTeams: boolean; roleRequirements: Record<string, number> };
   participants: { userId: string; username: string; guest: boolean; seatRole?: "player" | "spectator"; formerTeamId?: string; team?: Team }[];
   players: Player[]; playerSource?: string; playerPoolId?: string; currentPlayerId?: string; currentBid: number; currentBidder?: string; endsAt?: number;
-  trades: { fromTeamId: string; toTeamId: string; offeredPlayerId: string; requestedPlayerId: string; acceptedBy: string[]; status: "pending" | "accepted" | "declined" }[];
+  trades: { fromTeamId: string; toTeamId: string; offeredPlayerId: string; requestedPlayerId: string; acceptedBy: string[]; status: "pending" | "accepted" | "declined"; resolutionNote?: string }[];
   exportOptions: { impactPlayer: boolean; format: "round-robin" | "single-elimination" | "double-elimination" };
 };
 export type Identity = { id: string; username: string; guest: boolean };
