@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { Player, PlayerStatus } from "./domain.js";
+import type { Player, PlayerCapStatus, PlayerStatus } from "./domain.js";
 
 function splitRow(line: string): string[] {
   const cells: string[] = [];
@@ -45,23 +45,27 @@ export function importPlayers(csv: string): { players: Player[]; errors: string[
     const rowNumber = index + 1;
     if (columns.length !== headers.length) errors.push(`Row ${rowNumber}: expected ${headers.length} columns, found ${columns.length}.`);
     const status = row.status.toLowerCase();
+    const capStatus = row.capstatus ? row.capstatus.toLowerCase() : "unclassified";
     const price = Number(row.baseprice);
     if (!row.name) errors.push(`Row ${rowNumber}: name is required.`);
     if (!row.role) errors.push(`Row ${rowNumber}: role is required.`);
     if (!["indian", "overseas"].includes(status)) errors.push(`Row ${rowNumber}: status must be Indian or Overseas.`);
+    if (!["capped", "uncapped", "unclassified"].includes(capStatus)) errors.push(`Row ${rowNumber}: capStatus must be Capped or Uncapped.`);
     if (!Number.isSafeInteger(price) || price < 0) errors.push(`Row ${rowNumber}: basePrice must be a whole number of lakhs.`);
-    if (row.name && row.role && ["indian", "overseas"].includes(status) && Number.isSafeInteger(price) && price >= 0 && columns.length === headers.length) {
-      players.push({ id: randomUUID(), name: row.name, role: row.role, status: (status === "indian" ? "Indian" : "Overseas") as PlayerStatus, basePrice: price, state: "available" });
+    if (row.name && row.role && ["indian", "overseas"].includes(status) && ["capped", "uncapped", "unclassified"].includes(capStatus) && Number.isSafeInteger(price) && price >= 0 && columns.length === headers.length) {
+      const normalizedCapStatus = capStatus === "capped" ? "Capped" : capStatus === "uncapped" ? "Uncapped" : "Unclassified";
+      players.push({ id: randomUUID(), name: row.name, role: row.role, capStatus: normalizedCapStatus as PlayerCapStatus, status: (status === "indian" ? "Indian" : "Overseas") as PlayerStatus, basePrice: price, state: "available" });
     }
   }
   if (!lines.slice(headerIndex + 1).some((line) => line.trim())) errors.push("CSV must contain at least one player row.");
   return { players, errors };
 }
 
-export function fingerprintPlayers(players: Pick<Player, "name" | "role" | "status" | "basePrice">[]): string {
+export function fingerprintPlayers(players: Pick<Player, "name" | "role" | "capStatus" | "status" | "basePrice">[]): string {
   const canonicalPlayers = players.map((player) => ({
     name: player.name.trim().toLowerCase(),
     role: player.role.trim().toLowerCase(),
+    capStatus: player.capStatus ?? "Unclassified",
     status: player.status,
     basePrice: player.basePrice
   })).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));

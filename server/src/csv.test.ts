@@ -3,9 +3,9 @@ import { fingerprintPlayers, importPlayers } from "./csv.js";
 
 describe("player CSV import", () => {
   it("accepts the documented columns and quoted names", () => {
-    const result = importPlayers('name,role,status,basePrice\n"Pat, Jr.",All-rounder,Indian,50');
+    const result = importPlayers('name,role,status,basePrice,capStatus\n"Pat, Jr.",All-rounder,Indian,50,Uncapped');
     expect(result.errors).toEqual([]);
-    expect(result.players).toMatchObject([{ name: "Pat, Jr.", role: "All-rounder", status: "Indian", basePrice: 50 }]);
+    expect(result.players).toMatchObject([{ name: "Pat, Jr.", role: "All-rounder", capStatus: "Uncapped", status: "Indian", basePrice: 50 }]);
   });
 
   it("reports invalid source row numbers and does not include invalid players", () => {
@@ -18,10 +18,17 @@ describe("player CSV import", () => {
     ]));
   });
 
+  it("keeps CSVs without capStatus importable as unclassified", () => {
+    const result = importPlayers("name,role,status,basePrice\nLegacy Player,Batter,Indian,50");
+    expect(result.errors).toEqual([]);
+    expect(result.players[0].capStatus).toBe("Unclassified");
+  });
+
   it("fingerprints the same player pool independently of generated ids and row order", () => {
-    const first = importPlayers("name,role,status,basePrice\nPlayer A,Batter,Indian,50\nPlayer B,Bowler,Overseas,80").players;
-    const second = importPlayers("basePrice,status,name,role\n80,Overseas,Player B,Bowler\n50,Indian,Player A,Batter").players;
+    const first = importPlayers("name,role,status,basePrice,capStatus\nPlayer A,Batter,Indian,50,Capped\nPlayer B,Bowler,Overseas,80,Uncapped").players;
+    const second = importPlayers("capStatus,basePrice,status,name,role\nUncapped,80,Overseas,Player B,Bowler\nCapped,50,Indian,Player A,Batter").players;
     expect(first[0].id).not.toBe(second[0].id);
     expect(fingerprintPlayers(first)).toBe(fingerprintPlayers(second));
+    expect(fingerprintPlayers(first)).not.toBe(fingerprintPlayers(first.map((player) => ({ ...player, capStatus: "Uncapped" }))));
   });
 });

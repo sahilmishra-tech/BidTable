@@ -3,8 +3,13 @@ import type { RoomDocument } from "./models.js";
 
 export function parseRoom(document: RoomDocument): RoomState {
   const raw = document.toObject();
+  const normalizePlayer = (player: RoomState["players"][number]) => ({ ...player, capStatus: player.capStatus ?? "Unclassified" as const });
   return {
     ...raw,
+    players: raw.players.map(normalizePlayer),
+    participants: raw.participants.map((participant) => participant.team
+      ? { ...participant, team: { ...participant.team, squad: participant.team.squad.map(normalizePlayer) } }
+      : participant),
     id: String(document._id),
     updatedAt: document.updatedAt?.getTime() ?? Date.now()
   };

@@ -1,4 +1,4 @@
-export type Player = { id: string; name: string; role: string; status: "Indian" | "Overseas"; basePrice: number; state: "available" | "current" | "sold" | "unsold"; soldTo?: string; soldPrice?: number };
+export type Player = { id: string; name: string; role: string; capStatus: "Capped" | "Uncapped" | "Unclassified"; status: "Indian" | "Overseas"; basePrice: number; state: "available" | "current" | "sold" | "unsold"; soldTo?: string; soldPrice?: number };
 export type Team = { id: string; managerId: string; managerName: string; name: string; purse: number; squad: Player[]; playingXi: string[]; xiLocked: boolean; locked: boolean; disqualifiedReason?: string };
 export type Room = {
   id: string; code: string; hostId: string; phase: "lobby" | "auction" | "squads" | "complete";

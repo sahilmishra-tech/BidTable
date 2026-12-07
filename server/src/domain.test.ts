@@ -6,7 +6,7 @@ import {
 import type { Player, RoomState, Team } from "./domain.js";
 
 const player = (id: string, status: Player["status"] = "Indian"): Player => ({
-  id, name: `Player ${id}`, role: "Batter", status, basePrice: 50, state: "sold", soldPrice: 50
+  id, name: `Player ${id}`, role: "Batter", capStatus: "Capped", status, basePrice: 50, state: "sold", soldPrice: 50
 });
 const makeTeam = (id: string, squad: Player[]): Team => ({
   id, managerId: id, managerName: `Manager ${id}`, name: `Team ${id}`, purse: 5000,
@@ -31,14 +31,15 @@ describe("auction validation", () => {
     players[1].role = "Fast Bowler";
     players[2].role = "All-rounder";
     players[3].role = "Batter";
+    players[3].capStatus = "Uncapped";
     players[4].role = "Wicketkeeper";
     players[5].role = "Spinner";
     const ordered = prepareAuctionSets(players, () => 0);
 
-    expect(ordered.map((item) => auctionSetForRole(item.role))).toEqual([
-      "Batting", "Batting", "Batting", "All-rounders", "Bowling", "Bowling"
+    expect(ordered.map((item) => auctionSetForRole(item.role, item.capStatus))).toEqual([
+      "Capped Batters", "Capped Bowlers", "Capped Bowlers", "Capped Wicketkeepers", "Capped All-rounders", "Uncapped Batters"
     ]);
-    expect(ordered.slice(0, 3).map((item) => item.id)).toEqual(["batter-2", "keeper", "batter-1"]);
+    expect(ordered.map((item) => item.id)).toEqual(["batter-1", "bowler-2", "bowler-1", "keeper", "allrounder-1", "batter-2"]);
   });
 
   it("uses tiered IPL-style increments and requires the opening base bid", () => {

@@ -1,11 +1,13 @@
 export type PlayerRole = string;
 export type PlayerStatus = "Indian" | "Overseas";
+export type PlayerCapStatus = "Capped" | "Uncapped" | "Unclassified";
 export type RoomPhase = "lobby" | "auction" | "squads" | "complete";
 
 export interface Player {
   id: string;
   name: string;
   role: PlayerRole;
+  capStatus: PlayerCapStatus;
   status: PlayerStatus;
   basePrice: number;
   state: "available" | "current" | "sold" | "unsold";
@@ -41,7 +43,10 @@ export interface BidTier {
   increment: number;
 }
 
-export type AuctionSet = "Batting" | "All-rounders" | "Bowling" | "Other";
+export type AuctionSet =
+  | "Capped Batters" | "Capped Bowlers" | "Capped Wicketkeepers" | "Capped All-rounders" | "Capped Other"
+  | "Uncapped Batters" | "Uncapped Bowlers" | "Uncapped Wicketkeepers" | "Uncapped All-rounders" | "Uncapped Other"
+  | "Unclassified Batters" | "Unclassified Bowlers" | "Unclassified Wicketkeepers" | "Unclassified All-rounders" | "Unclassified Other";
 
 export interface RoomState {
   id: string;
@@ -80,18 +85,21 @@ export function activePlayerCount(room: RoomState): number {
   return room.participants.filter((person) => (person.seatRole ?? "player") === "player").length;
 }
 
-export function auctionSetForRole(role: string): AuctionSet {
+export function auctionSetForRole(role: string, capStatus: PlayerCapStatus = "Unclassified"): AuctionSet {
   const normalizedRole = role.toLowerCase().replace(/[^a-z]/g, "");
-  if (normalizedRole.includes("allround") || normalizedRole === "ar") return "All-rounders";
-  if (normalizedRole.includes("bowl") || normalizedRole.includes("spin") || normalizedRole.includes("pace")) return "Bowling";
-  if (normalizedRole.includes("batt") || normalizedRole.includes("wicket") || normalizedRole.includes("keeper")) return "Batting";
-  return "Other";
+  const playerRole = normalizedRole.includes("allround") || normalizedRole === "ar" ? "All-rounders"
+    : normalizedRole.includes("wicket") || normalizedRole.includes("keeper") || normalizedRole.startsWith("wk") ? "Wicketkeepers"
+      : normalizedRole.includes("bowl") || normalizedRole.includes("spin") || normalizedRole.includes("pace") ? "Bowlers"
+        : normalizedRole.includes("batt") ? "Batters" : "Other";
+  return `${capStatus} ${playerRole}` as AuctionSet;
 }
 
 export function prepareAuctionSets(players: Player[], random: () => number = Math.random): Player[] {
-  const setOrder: AuctionSet[] = ["Batting", "All-rounders", "Bowling", "Other"];
+  const capStatuses = ["Capped", "Uncapped", "Unclassified"] as const;
+  const roles = ["Batters", "Bowlers", "Wicketkeepers", "All-rounders", "Other"] as const;
+  const setOrder = capStatuses.flatMap((capStatus) => roles.map((role) => `${capStatus} ${role}` as AuctionSet));
   const sets = new Map<AuctionSet, Player[]>(setOrder.map((set) => [set, []]));
-  for (const player of players) sets.get(auctionSetForRole(player.role))!.push(player);
+  for (const player of players) sets.get(auctionSetForRole(player.role, player.capStatus))!.push(player);
 
   return setOrder.flatMap((set) => {
     const members = [...sets.get(set)!];

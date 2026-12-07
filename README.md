@@ -4,7 +4,7 @@ A real-time, room-based IPL-style auction game. The Express service is authorita
 
 ## Requirements and defaults
 
-- CSV headers: `name,role,status,basePrice`; `status` is `Indian` or `Overseas`, and prices/purse/bids are integer lakhs.
+- CSV headers: `name,role,status,basePrice,capStatus`; `status` is `Indian` or `Overseas`, `capStatus` is `Capped` or `Uncapped`, and prices/purse/bids are integer lakhs. Older CSVs without `capStatus` import into an Unclassified set after the capped and uncapped sets.
 - New rooms start with a 12,000 lakh (₹120 crore) purse and a 10-second bidding clock. The editable default bid ladder is 5 lakh below 1 crore, 10 lakh from 1–2 crore, 20 lakh from 2–5 crore, and 25 lakh above 5 crore. This is a simulation setting inspired by IPL-style auction increments, not an official rulebook.
 - Teams may choose an IPL franchise identity or a custom name. Duplicate names are blocked case-insensitively unless the host enables them.
 - Tournament prompt options: round-robin, single-elimination, double-elimination; Impact Player is off by default. The prompt is for an external AI; the app does not simulate matches.
@@ -32,7 +32,7 @@ Guests can rejoin with their same temporary identity while their browser storage
 
 ## Player CSV
 
-See [`sample-players.csv`](./sample-players.csv). The host can load this bundled 337-player pool directly from the lobby with **Use sample pool · 337 players**, or import another CSV. Import errors identify the source row. Player lists are stored with their source filename, can be edited before the auction, and registered hosts can save/reuse them across rooms. After manual auction end, the host may resume bidding on remaining players for squad corrections before team lock.
+See [`sample-players.csv`](./sample-players.csv). The host can load this bundled player pool directly from the lobby with **Use sample pool**, or import another CSV. Import errors identify the source row. Player lists are stored with their source filename, can be edited before the auction, and registered hosts can save/reuse them across rooms. Auction sets run capped batters, bowlers, wicketkeepers, and all-rounders first, followed by the same uncapped sets; order is randomized within each set. After manual auction end, the host may resume bidding on remaining players for squad corrections before team lock.
 
 ## Deployment guide (MongoDB Atlas + Render)
 
@@ -92,7 +92,7 @@ You can also create the Render service from the repository's [`render.yaml`](./r
 ### 4. Verify the deployment
 
 1. Open the Render service URL and register a test account.
-2. Create a room, click **Use sample pool · 337 players**, select a team, then join the room from a second browser/incognito window to check the room flow.
+2. Create a room, click **Use sample pool**, select a team, then join the room from a second browser/incognito window to check the room flow.
 3. Confirm Render logs show successful API requests and no database errors. Confirm Atlas shows the application database after the first write.
 4. Test realtime updates with two browser sessions. A failed health check usually means Render did not start or could not connect to Atlas. If the root page says `Cannot GET /`, check the Render build log and make sure the latest root build (`npm run build`) succeeded and includes `client/dist`.
 5. Keep `.env` only for local development. Set production secrets in Render's environment settings; never commit them.

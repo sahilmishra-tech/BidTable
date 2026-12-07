@@ -377,7 +377,7 @@ router.post("/rooms/:code/player-pools/:poolId", requireAuth, requireAccount, as
     if (!isHost(state, req.identity!.id) || state.phase !== "lobby") throw new DomainError("Only the host can select a reusable pool before the auction.", 403);
     const pool = await PlayerPool.findOne({ _id: pathParam(req.params.poolId), ownerId: req.identity!.id }).lean();
     if (!pool) throw new DomainError("Saved player pool not found.", 404);
-    state.players = pool.players.map((player) => ({ ...player, id: randomUUID(), state: "available" as const, soldTo: undefined, soldPrice: undefined }));
+    state.players = pool.players.map((player) => ({ ...player, capStatus: player.capStatus ?? "Unclassified", id: randomUUID(), state: "available" as const, soldTo: undefined, soldPrice: undefined }));
     state.playerSource = pool.source;
     state.playerPoolId = idOf(pool._id);
     await broadcast(doc, state);
@@ -409,7 +409,7 @@ router.put("/rooms/:code/players/:playerId", requireAuth, async (req, res, next)
     if (!isHost(state, req.identity!.id) || state.phase !== "lobby") throw new DomainError("Only the host can edit the player pool before the auction.", 403);
     const player = state.players.find((item) => item.id === pathParam(req.params.playerId));
     if (!player) throw new DomainError("Player not found.", 404);
-    const body = z.object({ name: z.string().trim().min(1), role: z.string().trim().min(1), status: z.enum(["Indian", "Overseas"]), basePrice: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).parse(req.body);
+    const body = z.object({ name: z.string().trim().min(1), role: z.string().trim().min(1), capStatus: z.enum(["Capped", "Uncapped", "Unclassified"]), status: z.enum(["Indian", "Overseas"]), basePrice: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).parse(req.body);
     Object.assign(player, body);
     await broadcast(doc, state);
     res.json({ room: state });

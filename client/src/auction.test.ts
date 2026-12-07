@@ -30,10 +30,11 @@ describe("client bid display", () => {
 
 describe("auction player sets", () => {
   it("groups batters and keepers, all-rounders, and bowlers separately", () => {
-    expect(auctionSetForRole("Batter")).toBe("Batting");
-    expect(auctionSetForRole("Wicketkeeper")).toBe("Batting");
-    expect(auctionSetForRole("All-rounder")).toBe("All-rounders");
-    expect(auctionSetForRole("Spinner")).toBe("Bowling");
-    expect(auctionSetForRole("Fast Bowler")).toBe("Bowling");
+    expect(auctionSetForRole("Batter", "Capped")).toBe("Capped Batters");
+    expect(auctionSetForRole("Wicketkeeper", "Capped")).toBe("Capped Wicketkeepers");
+    expect(auctionSetForRole("WK-Batter", "Capped")).toBe("Capped Wicketkeepers");
+    expect(auctionSetForRole("All-rounder", "Uncapped")).toBe("Uncapped All-rounders");
+    expect(auctionSetForRole("Spinner", "Uncapped")).toBe("Uncapped Bowlers");
+    expect(auctionSetForRole("Fast Bowler", "Capped")).toBe("Capped Bowlers");
   });
 });
