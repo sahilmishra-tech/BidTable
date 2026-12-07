@@ -15,9 +15,9 @@ A real-time, room-based IPL-style auction game. The Express service is authorita
 2. Copy `.env.example` to `.env` in the repository root and fill in:
    - `MONGODB_URI`: Atlas → **Connect** → **Drivers** → copy the connection string, replace `<username>`, `<password>`, `<cluster>`, and `<database>`. URL-encode special characters in the database password.
    - `JWT_SECRET`: generate a private key of at least 32 characters in PowerShell: `$bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes); [BitConverter]::ToString($bytes).Replace('-', '').ToLower()`. Keep it secret; changing it signs everyone out.
-   - `ALLOWED_ORIGINS`: comma-separated browser origins, e.g. `http://localhost:5173,https://your-app.vercel.app` (no path or trailing slash).
+   - `ALLOWED_ORIGINS`: `*` allows all website origins. Alternatively, list exact origins separated by commas, e.g. `http://localhost:5173,https://your-app.vercel.app` (no path or trailing slash). Wildcard CORS is less restrictive; prefer exact origins in production.
    - `PORT`: use `4000` locally; Render supplies this in production.
-   - `VITE_API_URL`: `http://localhost:4000` locally; set to the Render service origin in Vercel project environment variables.
+   - `VITE_API_URL`: `http://localhost:4000` locally. Leave unset in production; the website will call the API and Socket.IO on the same Render origin.
 3. Install and run:
 
    ```sh
@@ -34,9 +34,9 @@ Guests can rejoin with their same temporary identity while their browser storage
 
 See [`sample-players.csv`](./sample-players.csv). The host can load this bundled 337-player pool directly from the lobby with **Use sample pool · 337 players**, or import another CSV. Import errors identify the source row. Player lists are stored with their source filename, can be edited before the auction, and registered hosts can save/reuse them across rooms. After manual auction end, the host may resume bidding on remaining players for squad corrections before team lock.
 
-## Deployment guide (MongoDB Atlas + Render + Vercel)
+## Deployment guide (MongoDB Atlas + Render)
 
-The selected deployment is two services: the React website on Vercel and the persistent Express/Socket.IO API on Render. MongoDB Atlas stores accounts, rooms, player pools, and game state. Deploy the API first, then the website. The backend remains a persistent Render Web Service; do not convert it to an ordinary Vercel Express function because its auction timers and room broadcasts currently depend on the persistent single-instance Socket.IO server. No Vercel service binding is needed: the browser calls the Render API using the public `VITE_API_URL`.
+Deploy the entire app as one persistent Render Web Service. The root build compiles both the Express/Socket.IO backend and React frontend; Express serves the built website and API from the same Render origin. MongoDB Atlas stores accounts, rooms, player pools, and game state. This keeps the authoritative auction timers and realtime room broadcasts on the persistent server. Vercel is not used.
 
 ### 1. Prepare the project and GitHub repository
 
@@ -50,7 +50,7 @@ The selected deployment is two services: the React website on Vercel and the per
    npm test
    ```
 
-4. Put the project in a private or public GitHub repository so Render and Vercel can deploy it. In VS Code, use **Source Control → Initialize Repository**, review the files, make sure `.env` is not staged, then commit and publish the repository. Never publish `.env` or paste its secrets into GitHub.
+4. Put the project in a private or public GitHub repository so Render can deploy it. In VS Code, use **Source Control → Initialize Repository**, review the files, make sure `.env` is not staged, then commit and publish the repository. Never publish `.env` or paste its secrets into GitHub.
 5. Confirm `.gitignore` excludes `.env`. The checked-in `.env.example` contains placeholders and is safe to keep.
 
 ### 2. Create the MongoDB Atlas database
@@ -68,11 +68,11 @@ The selected deployment is two services: the React website on Vercel and the per
 
 Atlas creates the named database and collections when the application first writes data.
 
-### 3. Deploy the API to Render
+### 3. Deploy the complete website and API to Render
 
 1. In Render, choose **New → Web Service** and connect the GitHub repository.
 2. Configure the service:
-   - **Name:** `ipl-auction-api` (or your preferred name)
+   - **Name:** `bidtable` (or your preferred name)
    - **Root Directory:** repository root; leave blank if Render uses the root by default. Do not set it to `client` or `server`, because this is an npm workspace monorepo.
    - **Runtime:** Node
    - **Build Command:** `npm install && npm run build`
@@ -81,53 +81,27 @@ Atlas creates the named database and collections when the application first writ
    - **Instances:** one Web Service instance for this MVP.
 3. In the service's **Environment** settings, add:
    - `MONGODB_URI` = the Atlas connection string from step 2
-   - `JWT_SECRET` = a private random secret of at least 32 characters (Render can generate a value; use the same value if you also run a separate environment that must accept the same tokens)
-   - `ALLOWED_ORIGINS` = `http://localhost:5173` for now; add the deployed Vercel origin after step 4
+   - `JWT_SECRET` = generate a private random secret of at least 32 characters
+   - `ALLOWED_ORIGINS` = `*` (all browser origins; same-origin hosting does not require CORS, but this keeps the configured wildcard behavior)
    - `PORT` is supplied by Render. It is normally not necessary to add it yourself.
+   - Do not set `VITE_API_URL` in Render. The production frontend automatically uses its own Render origin for API and Socket.IO requests.
 4. Create the service and wait for the deployment log to show that the API is listening.
-5. Copy the Render service URL, e.g. `https://ipl-auction-api.onrender.com`. Visit `https://YOUR-RENDER-SERVICE.onrender.com/health`; it should return `{"status":"ok"}`. Use the actual URL Render assigned you.
+5. Open the Render service URL, e.g. `https://bidtable.onrender.com`; it should display the app. Visit `https://YOUR-RENDER-SERVICE.onrender.com/health`; it should return `{"status":"ok"}`. Use the actual URL Render assigned you.
 
-You can also create the Render service from the repository's [`render.yaml`](./render.yaml) Blueprint. Still review the root directory, build/start commands, and environment values before creating the service.
+You can also create the Render service from the repository's [`render.yaml`](./render.yaml) Blueprint. Still review the root directory, build/start commands, and environment values before creating the service. In an existing Render service, push the changes to GitHub and let Render redeploy; the same URL will then serve the website at `/` as well as the API and realtime Socket.IO endpoint.
 
-### 4. Deploy the website to Vercel
+### 4. Verify the deployment
 
-1. In Vercel, choose **Add New → Project**, import the same GitHub repository, and configure:
-   - **Root Directory:** repository root (the folder containing the root `package.json` and `vercel.json`; not `client` or `server`), so npm can see the `client` workspace. If this is set to `client`, `npm run build -w client` fails with “No workspaces found.”
-   - **Framework Preset:** Vite, if Vercel does not detect it automatically.
-   - **Install Command:** `npm install`
-   - **Build Command:** `npm run build -w client`
-   - **Output Directory:** `client/dist`
-2. Add this environment variable for **Production** (and Preview too, if you want preview deployments to use the API):
-   - `VITE_API_URL` = the Render service origin from step 3, for example `https://ipl-auction-api.onrender.com`. Do not add `/api`, a path, or a trailing slash.
-3. Deploy the project. Copy the site's origin, for example `https://your-auction-app.vercel.app`. Use the real origin Vercel assigned, not the example.
-
-The repository's [`vercel.json`](./vercel.json) already specifies the build command, output directory, and SPA rewrite. Do not add Atlas or JWT secrets to Vercel; only the public API URL belongs there.
-
-### 5. Connect Render CORS to Vercel
-
-1. Go back to the Render API service's **Environment** settings.
-2. Set `ALLOWED_ORIGINS` to a comma-separated list containing the exact frontend origins, with no path and no trailing slash. For example:
-
-   ```text
-   http://localhost:5173,https://your-auction-app.vercel.app
-   ```
-
-   Add any Vercel preview origin only if you intend to use it. Do not put the Render API URL in this list; this setting is for browser website origins.
-3. Save the change and wait for Render to redeploy/restart.
-4. If you change `VITE_API_URL` in Vercel later, trigger a new Vercel deployment because Vite embeds that value in the built frontend.
-
-### 6. Verify the deployed app
-
-1. Open the Vercel website URL and register a test account.
-2. Create a room, click **Use sample pool · 337 players**, select a team, then join the same room from a second browser/incognito window to check the room flow.
-3. Confirm the Render logs show successful API requests and no database or CORS errors. Confirm Atlas shows the application database after the first write.
-4. Test realtime updates with two browser sessions. A failed health check usually means Render did not start or could not connect to Atlas. A browser CORS error usually means the exact Vercel origin is missing from `ALLOWED_ORIGINS`. A connection error can also mean the Vercel `VITE_API_URL` is wrong or the frontend was not redeployed after changing it.
+1. Open the Render service URL and register a test account.
+2. Create a room, click **Use sample pool · 337 players**, select a team, then join the room from a second browser/incognito window to check the room flow.
+3. Confirm Render logs show successful API requests and no database errors. Confirm Atlas shows the application database after the first write.
+4. Test realtime updates with two browser sessions. A failed health check usually means Render did not start or could not connect to Atlas. If the root page says `Cannot GET /`, check the Render build log and make sure the latest root build (`npm run build`) succeeded and includes `client/dist`.
 5. Keep `.env` only for local development. Set production secrets in Render's environment settings; never commit them.
 
 ### Run the whole system locally
 
 1. In the repository root, copy `.env.example` to `.env`.
-2. Set `MONGODB_URI` to your Atlas connection string, `JWT_SECRET` to a private 32+ character secret, `ALLOWED_ORIGINS=http://localhost:5173`, `PORT=4000`, and `VITE_API_URL=http://localhost:4000`.
+2. Set `MONGODB_URI` to your Atlas connection string, `JWT_SECRET` to a private 32+ character secret, `ALLOWED_ORIGINS=*` (or `http://localhost:5173`), `PORT=4000`, and `VITE_API_URL=http://localhost:4000`.
 3. In a VS Code terminal opened at the repository root, run:
 
    ```powershell

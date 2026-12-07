@@ -1,6 +1,7 @@
 import type { Server as HttpServer } from "node:http";
 import { Server } from "socket.io";
 import jwt from "jsonwebtoken";
+import type { getCorsOptions } from "./cors.js";
 import type { RoomState } from "./domain.js";
 import { closeCurrentPlayer } from "./domain.js";
 import { Room } from "./models.js";
@@ -55,8 +56,8 @@ export function scheduleAuctionTimer(room: RoomState): void {
   }, Math.max(0, room.endsAt - Date.now())));
 }
 
-export function attachRealtime(server: HttpServer, origins: string[]): void {
-  io = new Server(server, { cors: { origin: origins, credentials: true } });
+export function attachRealtime(server: HttpServer, corsOptions: ReturnType<typeof getCorsOptions>): void {
+  io = new Server(server, { cors: corsOptions });
   io.use((socket, next) => {
     try {
       const token = socket.handshake.auth.token;
