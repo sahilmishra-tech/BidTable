@@ -36,7 +36,7 @@ See [`sample-players.csv`](./sample-players.csv). The host can load this bundled
 
 ## Deployment guide (MongoDB Atlas + Render + Vercel)
 
-The app is deployed as two services: the React website on Vercel and the persistent Express/Socket.IO API on Render. MongoDB Atlas stores accounts, rooms, player pools, and game state. Deploy the API first, then the website. Do not deploy the backend as a Vercel function: Socket.IO needs a persistent Render Web Service.
+The selected deployment is two services: the React website on Vercel and the persistent Express/Socket.IO API on Render. MongoDB Atlas stores accounts, rooms, player pools, and game state. Deploy the API first, then the website. The backend remains a persistent Render Web Service; do not convert it to an ordinary Vercel Express function because its auction timers and room broadcasts currently depend on the persistent single-instance Socket.IO server. No Vercel service binding is needed: the browser calls the Render API using the public `VITE_API_URL`.
 
 ### 1. Prepare the project and GitHub repository
 
@@ -92,7 +92,7 @@ You can also create the Render service from the repository's [`render.yaml`](./r
 ### 4. Deploy the website to Vercel
 
 1. In Vercel, choose **Add New → Project**, import the same GitHub repository, and configure:
-   - **Root Directory:** repository root (not `client`), so the workspace lockfile and packages are available.
+   - **Root Directory:** repository root (the folder containing the root `package.json` and `vercel.json`; not `client` or `server`), so npm can see the `client` workspace. If this is set to `client`, `npm run build -w client` fails with “No workspaces found.”
    - **Framework Preset:** Vite, if Vercel does not detect it automatically.
    - **Install Command:** `npm install`
    - **Build Command:** `npm run build -w client`
