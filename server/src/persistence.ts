@@ -1,4 +1,4 @@
-import type { RoomState } from "./domain.js";
+import { DEFAULT_AUCTION_ROLE_ORDER, type RoomState } from "./domain.js";
 import type { RoomDocument } from "./models.js";
 
 export function parseRoom(document: RoomDocument): RoomState {
@@ -6,6 +6,11 @@ export function parseRoom(document: RoomDocument): RoomState {
   const normalizePlayer = (player: RoomState["players"][number]) => ({ ...player, capStatus: player.capStatus ?? "Unclassified" as const });
   return {
     ...raw,
+    settings: {
+      ...raw.settings,
+      auctionSetSize: raw.settings.auctionSetSize ?? 20,
+      auctionRoleOrder: raw.settings.auctionRoleOrder ?? DEFAULT_AUCTION_ROLE_ORDER
+    },
     players: raw.players.map(normalizePlayer),
     participants: raw.participants.map((participant) => participant.team
       ? { ...participant, team: { ...participant.team, squad: participant.team.squad.map(normalizePlayer) } }

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { requireAccount, requireAuth, signToken } from "./auth.js";
 import {
   activePlayerCount, buildMarkdownExport, buildTournamentPrompt, claimPlayerSeat, closeCurrentPlayer, DEFAULT_BID_TIERS,
-  DomainError, finalizeTeams, manualEndAuction, nextAvailableAuctionPlayer, prepareAuctionSets, removePlayerSeat, respondToTrade, validateBid, validatePlayingXi, validateTrade
+  DEFAULT_AUCTION_ROLE_ORDER, DomainError, finalizeTeams, manualEndAuction, nextAvailableAuctionPlayer, prepareAuctionSets, removePlayerSeat, respondToTrade, validateBid, validatePlayingXi, validateTrade
 } from "./domain.js";
 import type { RoomState, Team } from "./domain.js";
 import { fingerprintPlayers, importPlayers } from "./csv.js";
@@ -168,7 +168,7 @@ router.post("/rooms", requireAuth, async (req, res, next) => {
     const host = req.identity!;
     const room = await Room.create({
       code, hostId: host.id, phase: "lobby",
-      settings: { minSquadSize: 11, maxSquadSize: 15, purse: 12000, timerSeconds: 10, bidTiers: DEFAULT_BID_TIERS, allowDuplicateTeams: false, roleRequirements: {} },
+      settings: { minSquadSize: 11, maxSquadSize: 15, purse: 12000, timerSeconds: 10, auctionSetSize: 20, auctionRoleOrder: DEFAULT_AUCTION_ROLE_ORDER, bidTiers: DEFAULT_BID_TIERS, allowDuplicateTeams: false, roleRequirements: {} },
       participants: [{ userId: host.id, username: host.username, guest: host.guest }],
       players: [], currentBid: 0, trades: [], exportOptions: { impactPlayer: false, format: "round-robin" }
     });
@@ -263,6 +263,10 @@ router.put("/rooms/:code/settings", requireAuth, async (req, res, next) => {
       maxSquadSize: z.number().int().min(11).max(25),
       purse: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
       timerSeconds: z.number().int().min(10).max(180),
+      auctionSetSize: z.union([z.literal(10), z.literal(15), z.literal(20)]).default(20),
+      auctionRoleOrder: z.array(z.enum(["Batters", "Bowlers", "Wicketkeepers", "All-rounders"]))
+        .length(4).default(DEFAULT_AUCTION_ROLE_ORDER)
+        .refine((roles) => new Set(roles).size === 4, "Each role must appear exactly once."),
       bidTiers: z.array(z.object({ below: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(), increment: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) })).min(1),
       allowDuplicateTeams: z.boolean(),
       roleRequirements: z.record(z.string(), z.number().int().min(0)).default({})
@@ -426,7 +430,7 @@ router.post("/rooms/:code/start", requireAuth, async (req, res, next) => {
     const teams = players.map((person) => person.team).filter(Boolean);
     if (!teams.length || teams.length !== players.length) throw new DomainError("Every player must choose a team.");
     if (!state.players.length) throw new DomainError("Import at least one valid player before starting.");
-    state.players = prepareAuctionSets(state.players);
+    state.players = prepareAuctionSets(state.players, state.settings.auctionSetSize, state.settings.auctionRoleOrder);
     const current = nextAvailableAuctionPlayer(state);
     if (!current) throw new DomainError("No available players remain.");
     state.settings.timerSeconds = Math.max(10, state.settings.timerSeconds);

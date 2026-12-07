@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  activePlayerCount, auctionSetForRole, buildMarkdownExport, buildTournamentPrompt, claimPlayerSeat, DEFAULT_BID_TIERS, DomainError, finalizeTeams,
+  activePlayerCount, auctionSetForRole, buildMarkdownExport, buildTournamentPrompt, claimPlayerSeat, DEFAULT_AUCTION_ROLE_ORDER, DEFAULT_BID_TIERS, DomainError, finalizeTeams,
   manualEndAuction, prepareAuctionSets, removePlayerSeat, respondToTrade, validateBid, validatePlayingXi, validateTrade
 } from "./domain.js";
 import type { Player, RoomState, Team } from "./domain.js";
@@ -15,7 +15,7 @@ const makeTeam = (id: string, squad: Player[]): Team => ({
 const makeRoom = (teams: Team[] = []): RoomState => ({
   id: "room-id", code: "ABC123", hostId: "host", phase: "auction",
   settings: {
-    minSquadSize: 11, maxSquadSize: 15, purse: 12000, timerSeconds: 5,
+    minSquadSize: 11, maxSquadSize: 15, purse: 12000, timerSeconds: 5, auctionSetSize: 20, auctionRoleOrder: DEFAULT_AUCTION_ROLE_ORDER,
     bidTiers: DEFAULT_BID_TIERS, allowDuplicateTeams: false, roleRequirements: {}
   },
   participants: teams.map((team) => ({ userId: team.managerId, username: team.managerName, guest: false, team })),
@@ -34,12 +34,28 @@ describe("auction validation", () => {
     players[3].capStatus = "Uncapped";
     players[4].role = "Wicketkeeper";
     players[5].role = "Spinner";
-    const ordered = prepareAuctionSets(players, () => 0);
+    const ordered = prepareAuctionSets(players, 20, DEFAULT_AUCTION_ROLE_ORDER, () => 0);
 
     expect(ordered.map((item) => auctionSetForRole(item.role, item.capStatus))).toEqual([
       "Capped Batters", "Capped Bowlers", "Capped Bowlers", "Capped Wicketkeepers", "Capped All-rounders", "Uncapped Batters"
     ]);
     expect(ordered.map((item) => item.id)).toEqual(["batter-1", "bowler-2", "bowler-1", "keeper", "allrounder-1", "batter-2"]);
+  });
+
+  it("cycles through role batches, skips empty roles, and finishes capped players before uncapped players", () => {
+    const players = [
+      ...Array.from({ length: 22 }, (_, index) => ({ ...player(`capped-batter-${index}`), role: "Batter" })),
+      { ...player("capped-bowler"), role: "Fast Bowler" },
+      { ...player("capped-allrounder"), role: "All-rounder" },
+      { ...player("uncapped-batter"), role: "Batter", capStatus: "Uncapped" as const }
+    ];
+    const ordered = prepareAuctionSets(players, 10, DEFAULT_AUCTION_ROLE_ORDER, () => 0);
+    const sets = ordered.map((item) => auctionSetForRole(item.role, item.capStatus));
+
+    expect(sets.slice(0, 10).every((set) => set === "Capped Batters")).toBe(true);
+    expect(sets.slice(10, 12)).toEqual(["Capped Bowlers", "Capped All-rounders"]);
+    expect(sets.slice(12, 24).every((set) => set === "Capped Batters")).toBe(true);
+    expect(sets.at(-1)).toBe("Uncapped Batters");
   });
 
   it("uses tiered IPL-style increments and requires the opening base bid", () => {

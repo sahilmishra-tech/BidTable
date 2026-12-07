@@ -47,6 +47,8 @@ export type AuctionSet =
   | "Capped Batters" | "Capped Bowlers" | "Capped Wicketkeepers" | "Capped All-rounders" | "Capped Other"
   | "Uncapped Batters" | "Uncapped Bowlers" | "Uncapped Wicketkeepers" | "Uncapped All-rounders" | "Uncapped Other"
   | "Unclassified Batters" | "Unclassified Bowlers" | "Unclassified Wicketkeepers" | "Unclassified All-rounders" | "Unclassified Other";
+export type AuctionRole = "Batters" | "Bowlers" | "Wicketkeepers" | "All-rounders";
+export const DEFAULT_AUCTION_ROLE_ORDER: AuctionRole[] = ["Batters", "Bowlers", "Wicketkeepers", "All-rounders"];
 
 export interface RoomState {
   id: string;
@@ -58,6 +60,8 @@ export interface RoomState {
     maxSquadSize: number;
     purse: number;
     timerSeconds: number;
+    auctionSetSize: 10 | 15 | 20;
+    auctionRoleOrder: AuctionRole[];
     bidTiers: BidTier[];
     allowDuplicateTeams: boolean;
     roleRequirements: Record<string, number>;
@@ -94,21 +98,34 @@ export function auctionSetForRole(role: string, capStatus: PlayerCapStatus = "Un
   return `${capStatus} ${playerRole}` as AuctionSet;
 }
 
-export function prepareAuctionSets(players: Player[], random: () => number = Math.random): Player[] {
+export function prepareAuctionSets(
+  players: Player[],
+  batchSize = 20,
+  roleOrder: AuctionRole[] = DEFAULT_AUCTION_ROLE_ORDER,
+  random: () => number = Math.random
+): Player[] {
   const capStatuses = ["Capped", "Uncapped", "Unclassified"] as const;
-  const roles = ["Batters", "Bowlers", "Wicketkeepers", "All-rounders", "Other"] as const;
-  const setOrder = capStatuses.flatMap((capStatus) => roles.map((role) => `${capStatus} ${role}` as AuctionSet));
-  const sets = new Map<AuctionSet, Player[]>(setOrder.map((set) => [set, []]));
-  for (const player of players) sets.get(auctionSetForRole(player.role, player.capStatus))!.push(player);
+  const roles = [...roleOrder, "Other"] as const;
+  const playersByStatusAndRole = new Map<string, Player[]>();
+  for (const capStatus of capStatuses) for (const role of roles) playersByStatusAndRole.set(`${capStatus} ${role}`, []);
+  for (const player of players) playersByStatusAndRole.get(auctionSetForRole(player.role, player.capStatus))!.push(player);
 
-  return setOrder.flatMap((set) => {
-    const members = [...sets.get(set)!];
-    for (let index = members.length - 1; index > 0; index -= 1) {
-      const swapIndex = Math.floor(random() * (index + 1));
-      [members[index], members[swapIndex]] = [members[swapIndex], members[index]];
+  const ordered: Player[] = [];
+  for (const capStatus of capStatuses) {
+    const groups = roles.map((role) => {
+      const members = playersByStatusAndRole.get(`${capStatus} ${role}` as AuctionSet)!;
+      for (let index = members.length - 1; index > 0; index -= 1) {
+        const swapIndex = Math.floor(random() * (index + 1));
+        [members[index], members[swapIndex]] = [members[swapIndex], members[index]];
+      }
+      return members;
+    });
+    const batchCount = Math.max(0, ...groups.map((group) => Math.ceil(group.length / batchSize)));
+    for (let batch = 0; batch < batchCount; batch += 1) {
+      for (const group of groups) ordered.push(...group.slice(batch * batchSize, (batch + 1) * batchSize));
     }
-    return members;
-  });
+  }
+  return ordered;
 }
 
 export function nextAvailableAuctionPlayer(room: RoomState): Player | undefined {

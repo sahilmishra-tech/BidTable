@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { io, type Socket } from "socket.io-client";
 import {
-  ArrowLeft, ArrowRight, Bell, Check, ChevronDown, CircleHelp, Copy, Crown, Download,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bell, Check, ChevronDown, CircleHelp, Copy, Crown, Download,
   FileText, Heart, LoaderCircle, LogOut, Menu, Plus, Search, ShieldCheck, Sparkles,
   Timer, Trophy, Users, Volume2, VolumeX, Wallet, X
 } from "lucide-react";
@@ -16,10 +16,13 @@ type AuctionFeedback = { id: string; kind: "pending" | "bid" | "sold" | "unsold"
 type BidUpdate = { playerId: string; amount: number; teamId: string; endsAt: number };
 const franchises = ["Chennai Super Kings", "Delhi Capitals", "Gujarat Titans", "Kolkata Knight Riders", "Lucknow Super Giants", "Mumbai Indians", "Punjab Kings", "Rajasthan Royals", "Royal Challengers Bengaluru", "Sunrisers Hyderabad"];
 const defaultBidTiers = [{ below: 100, increment: 5 }, { below: 200, increment: 10 }, { below: 500, increment: 20 }, { below: null, increment: 25 }];
+const defaultAuctionRoleOrder: Room["settings"]["auctionRoleOrder"] = ["Batters", "Bowlers", "Wicketkeepers", "All-rounders"];
 const money = (lakhs: number) => `₹${lakhs >= 100 ? `${(lakhs / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })} Cr` : `${lakhs} L`}`;
 const normalizeSettings = (roomSettings: Room["settings"]): Room["settings"] => ({
   ...roomSettings,
-  timerSeconds: Math.max(10, roomSettings.timerSeconds)
+  timerSeconds: Math.max(10, roomSettings.timerSeconds),
+  auctionSetSize: roomSettings.auctionSetSize ?? 20,
+  auctionRoleOrder: roomSettings.auctionRoleOrder ?? defaultAuctionRoleOrder
 });
 
 function AuctionCountdown({ endsAt }: { endsAt?: number }) {
@@ -63,7 +66,7 @@ function App() {
   const [inviteName, setInviteName] = useState("");
   const [teamName, setTeamName] = useState("");
   const [customTeam, setCustomTeam] = useState("");
-  const [settings, setSettings] = useState({ minSquadSize: 11, maxSquadSize: 15, purse: 12000, timerSeconds: 10, bidTiers: defaultBidTiers, allowDuplicateTeams: false, roleRequirements: {} as Record<string, number> });
+  const [settings, setSettings] = useState({ minSquadSize: 11, maxSquadSize: 15, purse: 12000, timerSeconds: 10, auctionSetSize: 20 as 10 | 15 | 20, auctionRoleOrder: defaultAuctionRoleOrder, bidTiers: defaultBidTiers, allowDuplicateTeams: false, roleRequirements: {} as Record<string, number> });
   const [playerFile, setPlayerFile] = useState<File | null>(null);
   const [rowErrors, setRowErrors] = useState<string[]>([]);
   const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
@@ -566,6 +569,8 @@ function App() {
                   <label>Maximum squad<input type="number" min={settings.minSquadSize} max={25} value={settings.maxSquadSize} onChange={(event) => setSettings({ ...settings, maxSquadSize: Number(event.target.value) })} /></label>
                   <label>Team purse <small>(lakhs)</small><input type="number" min={1} value={settings.purse} onChange={(event) => setSettings({ ...settings, purse: Number(event.target.value) })} /></label>
                   <label>Bid timer <small>(seconds, minimum 10)</small><input type="number" min={10} max={180} value={settings.timerSeconds} onChange={(event) => setSettings({ ...settings, timerSeconds: Number(event.target.value) })} /></label>
+                  <label>Players per role set<select value={settings.auctionSetSize} onChange={(event) => setSettings({ ...settings, auctionSetSize: Number(event.target.value) as 10 | 15 | 20 })}><option value={10}>10 players</option><option value={15}>15 players</option><option value={20}>20 players (default)</option></select></label>
+                  <div className="auction-role-order"><b>Role order within each capped/uncapped segment</b>{settings.auctionRoleOrder.map((role, index) => <div key={role}><span>{index + 1}. {role}</span><div><button type="button" className="icon-button" aria-label={`Move ${role} up`} title="Move up" disabled={index === 0} onClick={() => setSettings((current) => { const order = [...current.auctionRoleOrder]; [order[index - 1], order[index]] = [order[index], order[index - 1]]; return { ...current, auctionRoleOrder: order }; })}><ArrowUp size={14} /></button><button type="button" className="icon-button" aria-label={`Move ${role} down`} title="Move down" disabled={index === settings.auctionRoleOrder.length - 1} onClick={() => setSettings((current) => { const order = [...current.auctionRoleOrder]; [order[index], order[index + 1]] = [order[index + 1], order[index]]; return { ...current, auctionRoleOrder: order }; })}><ArrowDown size={14} /></button></div></div>)}</div>
                   <label className="check-label"><input type="checkbox" checked={settings.allowDuplicateTeams} onChange={(event) => setSettings({ ...settings, allowDuplicateTeams: event.target.checked })} /> Allow duplicate team names</label>
                   <div className="bid-tier-editor">{settings.bidTiers.map((tier, index) => {
                     const previous = index > 0 ? settings.bidTiers[index - 1].below : null;
@@ -574,7 +579,7 @@ function App() {
                   })}</div>
                   <div className="bid-rule-note"><CircleHelp size={14} /><span>IPL-style default tiers are configurable per room; bids step up based on the current price. All prices are lakhs.</span></div>
                   <button className="button outline wide" disabled={busy}>Save settings</button>
-                </form> : <div className="settings-readonly"><div><span>Squad size</span><b>{room.settings.minSquadSize}–{room.settings.maxSquadSize}</b></div><div><span>Starting purse</span><b>{money(room.settings.purse)}</b></div><div><span>Bid timer</span><b>{room.settings.timerSeconds}s</b></div><div><span>Bid increment</span><b>Tiered IPL-style</b></div></div>}
+                </form> : <div className="settings-readonly"><div><span>Squad size</span><b>{room.settings.minSquadSize}–{room.settings.maxSquadSize}</b></div><div><span>Starting purse</span><b>{money(room.settings.purse)}</b></div><div><span>Bid timer</span><b>{room.settings.timerSeconds}s</b></div><div><span>Players per role set</span><b>{room.settings.auctionSetSize}</b></div><div><span>Role order</span><b>{room.settings.auctionRoleOrder.join(" · ")}</b></div><div><span>Bid increment</span><b>Tiered IPL-style</b></div></div>}
               </section>
               <button className="button primary wide start-button" disabled={!host || !ownTeam || room.participants.some((person) => (person.seatRole ?? "player") === "player" && !person.team) || room.players.length === 0 || busy} onClick={() => actionRoom("/start")}>Start auction <ArrowRight size={17} /></button>
               {!room.players.length && host && <p className="center-note">Import a player list to get started.</p>}
