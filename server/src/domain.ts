@@ -41,6 +41,8 @@ export interface BidTier {
   increment: number;
 }
 
+export type AuctionSet = "Batting" | "All-rounders" | "Bowling" | "Other";
+
 export interface RoomState {
   id: string;
   code: string;
@@ -76,6 +78,36 @@ export class DomainError extends Error {
 
 export function activePlayerCount(room: RoomState): number {
   return room.participants.filter((person) => (person.seatRole ?? "player") === "player").length;
+}
+
+export function auctionSetForRole(role: string): AuctionSet {
+  const normalizedRole = role.toLowerCase().replace(/[^a-z]/g, "");
+  if (normalizedRole.includes("allround") || normalizedRole === "ar") return "All-rounders";
+  if (normalizedRole.includes("bowl") || normalizedRole.includes("spin") || normalizedRole.includes("pace")) return "Bowling";
+  if (normalizedRole.includes("batt") || normalizedRole.includes("wicket") || normalizedRole.includes("keeper")) return "Batting";
+  return "Other";
+}
+
+export function prepareAuctionSets(players: Player[], random: () => number = Math.random): Player[] {
+  const setOrder: AuctionSet[] = ["Batting", "All-rounders", "Bowling", "Other"];
+  const sets = new Map<AuctionSet, Player[]>(setOrder.map((set) => [set, []]));
+  for (const player of players) sets.get(auctionSetForRole(player.role))!.push(player);
+
+  return setOrder.flatMap((set) => {
+    const members = [...sets.get(set)!];
+    for (let index = members.length - 1; index > 0; index -= 1) {
+      const swapIndex = Math.floor(random() * (index + 1));
+      [members[index], members[swapIndex]] = [members[swapIndex], members[index]];
+    }
+    return members;
+  });
+}
+
+export function nextAvailableAuctionPlayer(room: RoomState): Player | undefined {
+  const teamCanBid = room.participants.some((person) =>
+    (person.seatRole ?? "player") === "player" && person.team && !person.team.locked && person.team.squad.length < room.settings.maxSquadSize
+  );
+  return teamCanBid ? room.players.find((player) => player.state === "available") : undefined;
 }
 
 export function removePlayerSeat(room: RoomState, userId: string): void {

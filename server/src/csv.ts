@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Player, PlayerStatus } from "./domain.js";
 
 function splitRow(line: string): string[] {
@@ -56,4 +56,14 @@ export function importPlayers(csv: string): { players: Player[]; errors: string[
   }
   if (!lines.slice(headerIndex + 1).some((line) => line.trim())) errors.push("CSV must contain at least one player row.");
   return { players, errors };
+}
+
+export function fingerprintPlayers(players: Pick<Player, "name" | "role" | "status" | "basePrice">[]): string {
+  const canonicalPlayers = players.map((player) => ({
+    name: player.name.trim().toLowerCase(),
+    role: player.role.trim().toLowerCase(),
+    status: player.status,
+    basePrice: player.basePrice
+  })).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+  return createHash("sha256").update(JSON.stringify(canonicalPlayers)).digest("hex");
 }

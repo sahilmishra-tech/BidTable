@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextBid } from "./auction";
+import { auctionSetForRole, nextBid } from "./auction";
 import type { Room } from "./types";
 
 const auctionAt = (currentBid: number, currentBidder?: string): Pick<Room, "currentBid" | "currentBidder"> & { settings: Pick<Room["settings"], "bidTiers"> } => ({
@@ -25,5 +25,15 @@ describe("client bid display", () => {
     expect(nextBid(auctionAt(100, "team"))).toBe(110);
     expect(nextBid(auctionAt(200, "team"))).toBe(220);
     expect(nextBid(auctionAt(500, "team"))).toBe(525);
+  });
+});
+
+describe("auction player sets", () => {
+  it("groups batters and keepers, all-rounders, and bowlers separately", () => {
+    expect(auctionSetForRole("Batter")).toBe("Batting");
+    expect(auctionSetForRole("Wicketkeeper")).toBe("Batting");
+    expect(auctionSetForRole("All-rounder")).toBe("All-rounders");
+    expect(auctionSetForRole("Spinner")).toBe("Bowling");
+    expect(auctionSetForRole("Fast Bowler")).toBe("Bowling");
   });
 });

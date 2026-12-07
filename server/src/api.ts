@@ -6,10 +6,10 @@ import { z } from "zod";
 import { requireAccount, requireAuth, signToken } from "./auth.js";
 import {
   activePlayerCount, buildMarkdownExport, buildTournamentPrompt, claimPlayerSeat, closeCurrentPlayer, DEFAULT_BID_TIERS,
-  DomainError, finalizeTeams, manualEndAuction, removePlayerSeat, respondToTrade, validateBid, validatePlayingXi, validateTrade
+  DomainError, finalizeTeams, manualEndAuction, nextAvailableAuctionPlayer, prepareAuctionSets, removePlayerSeat, respondToTrade, validateBid, validatePlayingXi, validateTrade
 } from "./domain.js";
 import type { RoomState, Team } from "./domain.js";
-import { importPlayers } from "./csv.js";
+import { fingerprintPlayers, importPlayers } from "./csv.js";
 import { FriendRequest, PlayerPool, Room, RoomInvite, User, type RoomDocument } from "./models.js";
 import { publishRoom, scheduleAuctionTimer } from "./realtime.js";
 import { parseRoom, storeRoom } from "./persistence.js";
@@ -348,7 +348,20 @@ router.post("/rooms/:code/players/import", requireAuth, upload.single("file"), a
     state.playerSource = req.file.originalname;
     let savedPoolId: string | undefined;
     if (!req.identity!.guest) {
-      const pool = await PlayerPool.create({ ownerId: req.identity!.id, name: req.file.originalname, source: req.file.originalname, players: result.players });
+      const fingerprint = fingerprintPlayers(result.players);
+      let pool = await PlayerPool.findOne({ ownerId: req.identity!.id, fingerprint });
+      if (!pool) {
+        const legacyPools = await PlayerPool.find({ ownerId: req.identity!.id, fingerprint: { $exists: false } }).select("players");
+        pool = legacyPools.find((candidate) => fingerprintPlayers(candidate.players) === fingerprint) ?? null;
+      }
+      if (pool) {
+        if (!pool.fingerprint) {
+          pool.fingerprint = fingerprint;
+          await pool.save();
+        }
+      } else {
+        pool = await PlayerPool.create({ ownerId: req.identity!.id, name: req.file.originalname, source: req.file.originalname, players: result.players, fingerprint });
+      }
       savedPoolId = idOf(pool._id);
       state.playerPoolId = savedPoolId;
     }
@@ -413,7 +426,8 @@ router.post("/rooms/:code/start", requireAuth, async (req, res, next) => {
     const teams = players.map((person) => person.team).filter(Boolean);
     if (!teams.length || teams.length !== players.length) throw new DomainError("Every player must choose a team.");
     if (!state.players.length) throw new DomainError("Import at least one valid player before starting.");
-    const current = state.players.find((player) => player.state === "available");
+    state.players = prepareAuctionSets(state.players);
+    const current = nextAvailableAuctionPlayer(state);
     if (!current) throw new DomainError("No available players remain.");
     state.phase = "auction";
     state.currentPlayerId = current.id;
@@ -436,7 +450,7 @@ router.post("/rooms/:code/auction/resume", requireAuth, async (req, res, next) =
     if (!state.participants.some((person) => (person.seatRole ?? "player") === "player" && person.team && !person.team.locked && person.team.squad.length < state.settings.maxSquadSize)) {
       throw new DomainError("No unlocked team has room for another player.");
     }
-    const current = state.players.find((player) => player.state === "available");
+    const current = nextAvailableAuctionPlayer(state);
     if (!current) throw new DomainError("No available players remain for squad corrections.");
     state.phase = "auction";
     state.currentPlayerId = current.id;

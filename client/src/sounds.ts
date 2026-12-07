@@ -1,4 +1,4 @@
-type AuctionSound = "bid" | "outbid" | "sold" | "win" | "unsold";
+type AuctionSound = "bid" | "sold" | "win" | "unsold";
 
 let audioContext: AudioContext | undefined;
 
@@ -17,7 +17,7 @@ export function playAuctionSound(sound: AuctionSound): void {
   const context = getAudioContext();
   if (!context) return;
 
-  const notes = sound === "win" ? [523, 659, 784, 1046] : sound === "sold" ? [660, 880, 1100] : sound === "unsold" ? [440, 330] : sound === "outbid" ? [520, 390] : [740];
+  const notes = sound === "win" ? [523, 659, 784, 1046] : sound === "sold" ? [660, 880, 1100] : sound === "unsold" ? [440, 330] : [740];
   const schedule = () => {
     notes.forEach((frequency, index) => {
       const start = context.currentTime + index * 0.11;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  activePlayerCount, buildMarkdownExport, buildTournamentPrompt, claimPlayerSeat, DEFAULT_BID_TIERS, DomainError, finalizeTeams,
-  manualEndAuction, removePlayerSeat, respondToTrade, validateBid, validatePlayingXi, validateTrade
+  activePlayerCount, auctionSetForRole, buildMarkdownExport, buildTournamentPrompt, claimPlayerSeat, DEFAULT_BID_TIERS, DomainError, finalizeTeams,
+  manualEndAuction, prepareAuctionSets, removePlayerSeat, respondToTrade, validateBid, validatePlayingXi, validateTrade
 } from "./domain.js";
 import type { Player, RoomState, Team } from "./domain.js";
 
@@ -25,6 +25,22 @@ const makeRoom = (teams: Team[] = []): RoomState => ({
 });
 
 describe("auction validation", () => {
+  it("groups players into role sets and randomizes players within each set", () => {
+    const players = [player("batter-1"), player("bowler-1"), player("allrounder-1"), player("batter-2"), player("keeper", "Indian"), player("bowler-2")];
+    players[0].role = "Batter";
+    players[1].role = "Fast Bowler";
+    players[2].role = "All-rounder";
+    players[3].role = "Batter";
+    players[4].role = "Wicketkeeper";
+    players[5].role = "Spinner";
+    const ordered = prepareAuctionSets(players, () => 0);
+
+    expect(ordered.map((item) => auctionSetForRole(item.role))).toEqual([
+      "Batting", "Batting", "Batting", "All-rounders", "Bowling", "Bowling"
+    ]);
+    expect(ordered.slice(0, 3).map((item) => item.id)).toEqual(["batter-2", "keeper", "batter-1"]);
+  });
+
   it("uses tiered IPL-style increments and requires the opening base bid", () => {
     const team = makeTeam("a", []);
     const room = makeRoom([team]);

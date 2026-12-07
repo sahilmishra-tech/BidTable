@@ -4,7 +4,7 @@ import type { Player, RoomState } from "./domain.js";
 type UserRecord = { username: string; passwordHash: string; recoveryHash: string; friends: string[] };
 type FriendRequestRecord = { from: string; to: string; status: "pending" | "accepted" | "declined" };
 type RoomInviteRecord = { roomCode: string; fromUserId: string; toUserId: string; status: "pending" | "accepted" | "declined" };
-type PlayerPoolRecord = { ownerId: string; name: string; source: string; players: Player[] };
+type PlayerPoolRecord = { ownerId: string; name: string; source: string; players: Player[]; fingerprint?: string };
 export type StoredRoom = Omit<RoomState, "id" | "updatedAt"> & { createdAt?: Date; updatedAt?: Date };
 export type RoomDocument = HydratedDocument<StoredRoom>;
 
@@ -34,7 +34,8 @@ const playerPoolSchema = new Schema({
   ownerId: { type: String, required: true, index: true },
   name: { type: String, required: true },
   source: { type: String, required: true },
-  players: { type: [Schema.Types.Mixed], default: [] }
+  players: { type: [Schema.Types.Mixed], default: [] },
+  fingerprint: { type: String, index: true }
 }, { timestamps: true });
 
 const roomSchema = new Schema({

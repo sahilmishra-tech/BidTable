@@ -3,7 +3,7 @@ import { Server } from "socket.io";
 import jwt from "jsonwebtoken";
 import type { getCorsOptions } from "./cors.js";
 import type { RoomState } from "./domain.js";
-import { closeCurrentPlayer } from "./domain.js";
+import { closeCurrentPlayer, nextAvailableAuctionPlayer } from "./domain.js";
 import { Room } from "./models.js";
 import { parseRoom, storeRoom } from "./persistence.js";
 
@@ -30,7 +30,7 @@ export function scheduleAuctionTimer(room: RoomState): void {
       const current = parseRoom(doc);
       if (current.phase !== "auction" || !current.endsAt || current.endsAt > Date.now()) return;
       closeCurrentPlayer(current, Boolean(current.currentBidder));
-      const next = current.players.find((player) => player.state === "available" && current.participants.some((person) => (person.seatRole ?? "player") === "player" && person.team && !person.team.locked && person.team.squad.length < current.settings.maxSquadSize));
+      const next = nextAvailableAuctionPlayer(current);
       if (next) {
         next.state = "current";
         current.currentPlayerId = next.id;
